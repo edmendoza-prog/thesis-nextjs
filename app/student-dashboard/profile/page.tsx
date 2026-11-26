@@ -1370,6 +1370,7 @@ export default function StudentProfilePage() {
         onSelect={handleAvatarSelect}
         title="Choose Your Cartoon Avatar"
         description="Select a fun character style that represents you in your classes!"
+        defaultCategory="Students"
       />
     </div>
   );

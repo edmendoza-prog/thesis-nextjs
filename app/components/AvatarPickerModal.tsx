@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import UserAvatar from './UserAvatar';
 
 export interface AvatarOption {
@@ -11,6 +11,17 @@ export interface AvatarOption {
 }
 
 export const PRESET_AVATARS: AvatarOption[] = [
+  // Student Avatars (from mockup-assets)
+  { id: 'mockup-1', name: 'Avatar 1', seed: '/mockup-assets/avatar_1.png', category: 'Students' },
+  { id: 'mockup-2', name: 'Avatar 2', seed: '/mockup-assets/avatar_2.png', category: 'Students' },
+  { id: 'mockup-3', name: 'Avatar 3', seed: '/mockup-assets/avatar_3.png', category: 'Students' },
+  { id: 'mockup-4', name: 'Avatar 4', seed: '/mockup-assets/avatar_4.png', category: 'Students' },
+  { id: 'mockup-5', name: 'Avatar 5', seed: '/mockup-assets/avatar_5.png', category: 'Students' },
+  { id: 'mockup-6', name: 'Avatar 6', seed: '/mockup-assets/avatar_6.png', category: 'Students' },
+  { id: 'mockup-7', name: 'Avatar 7', seed: '/mockup-assets/avatar_7.png', category: 'Students' },
+  { id: 'mockup-8', name: 'Avatar 8', seed: '/mockup-assets/avatar_8.png', category: 'Students' },
+  { id: 'mockup-9', name: 'Avatar 9', seed: '/mockup-assets/avatar_9.png', category: 'Students' },
+
   // Cartoon Kids (Avataaars)
   { id: 'kid-1', name: 'Sunny Sam', seed: 'avataaars:Sammy', category: 'Kids' },
   { id: 'kid-2', name: 'Clever Zoe', seed: 'avataaars:Zoe', category: 'Kids' },
@@ -45,6 +56,7 @@ interface AvatarPickerModalProps {
   onSelect: (newSeed: string) => void;
   title?: string;
   description?: string;
+  defaultCategory?: string;
 }
 
 export default function AvatarPickerModal({
@@ -54,23 +66,148 @@ export default function AvatarPickerModal({
   onSelect,
   title = 'Choose Your Avatar',
   description = 'Pick your favorite friendly cartoon character or click surprise to find a new one!',
+  defaultCategory = 'All',
 }: AvatarPickerModalProps) {
-  const [selectedSeed, setSelectedSeed] = useState<string>(currentSeed || 'avataaars:Sammy');
-  const [activeCategory, setActiveCategory] = useState<string>('All');
+  const [selectedSeed, setSelectedSeed] = useState<string>(currentSeed || '/mockup-assets/avatar_1.png');
+  const [activeCategory, setActiveCategory] = useState<string>(defaultCategory);
+  const carouselRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (currentSeed) {
+      setSelectedSeed(currentSeed);
+    }
+  }, [currentSeed, isOpen]);
+
+  useEffect(() => {
+    if (defaultCategory) {
+      setActiveCategory(defaultCategory);
+    }
+  }, [defaultCategory, isOpen]);
 
   if (!isOpen) return null;
 
-  const categories = ['All', 'Kids', 'Adventurers', 'Robots', 'Emoji & Fun'];
+  const categories = ['All', 'Students', 'Kids', 'Adventurers', 'Robots', 'Emoji & Fun'];
 
   const filteredPresets = activeCategory === 'All'
     ? PRESET_AVATARS
     : PRESET_AVATARS.filter((item) => item.category === activeCategory);
 
+  const extendedPresets = [
+    ...filteredPresets.map((a, i) => ({ ...a, uniqueKey: `set0-${a.id}-${i}` })),
+    ...filteredPresets.map((a, i) => ({ ...a, uniqueKey: `set1-${a.id}-${i}` })),
+    ...filteredPresets.map((a, i) => ({ ...a, uniqueKey: `set2-${a.id}-${i}` })),
+  ];
+
+  const [virtualIndex, setVirtualIndex] = useState(() => {
+    const initIdx = Math.max(0, filteredPresets.findIndex((p) => p.seed === selectedSeed));
+    return initIdx + filteredPresets.length;
+  });
+  const [isTransitioning, setIsTransitioning] = useState(true);
+
+  // When activeCategory changes, re-center in middle set
+  useEffect(() => {
+    const initIdx = Math.max(0, filteredPresets.findIndex((p) => p.seed === selectedSeed));
+    setVirtualIndex(initIdx + filteredPresets.length);
+  }, [activeCategory]);
+
+  const actualIndex = filteredPresets.length
+    ? ((virtualIndex % filteredPresets.length) + filteredPresets.length) % filteredPresets.length
+    : 0;
+
+  useEffect(() => {
+    if (filteredPresets[actualIndex]) {
+      setSelectedSeed(filteredPresets[actualIndex].seed);
+    }
+  }, [actualIndex]);
+
+  const handleTransitionEnd = () => {
+    const N = filteredPresets.length;
+    if (N === 0) return;
+    if (virtualIndex < N) {
+      setIsTransitioning(false);
+      setVirtualIndex(virtualIndex + N);
+    } else if (virtualIndex >= N * 2) {
+      setIsTransitioning(false);
+      setVirtualIndex(virtualIndex - N);
+    }
+  };
+
+  useEffect(() => {
+    if (!isTransitioning) {
+      const frame = requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setIsTransitioning(true);
+        });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [isTransitioning]);
+
+  const touchStartX = useRef<number | null>(null);
+  const mouseStartX = useRef<number | null>(null);
+
+  const handlePrev = () => {
+    setIsTransitioning(true);
+    setVirtualIndex((prev) => prev - 1);
+  };
+
+  const handleNext = () => {
+    setIsTransitioning(true);
+    setVirtualIndex((prev) => prev + 1);
+  };
+
+  const selectPresetByActualIndex = (targetActual: number) => {
+    const N = filteredPresets.length;
+    if (!N) return;
+    let delta = targetActual - actualIndex;
+    if (delta > Math.floor(N / 2)) delta -= N;
+    if (delta < -Math.floor(N / 2)) delta += N;
+    setIsTransitioning(true);
+    setVirtualIndex((prev) => prev + delta);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null) return;
+    const deltaX = e.changedTouches[0].clientX - touchStartX.current;
+    if (Math.abs(deltaX) > 35) {
+      if (deltaX > 0) {
+        handlePrev();
+      } else {
+        handleNext();
+      }
+    }
+    touchStartX.current = null;
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    mouseStartX.current = e.clientX;
+  };
+
+  const handleMouseUp = (e: React.MouseEvent) => {
+    if (mouseStartX.current === null) return;
+    const deltaX = e.clientX - mouseStartX.current;
+    if (Math.abs(deltaX) > 35) {
+      if (deltaX > 0) {
+        handlePrev();
+      } else {
+        handleNext();
+      }
+    }
+    mouseStartX.current = null;
+  };
+
   const handleRandomize = () => {
-    const styles = ['avataaars', 'bottts', 'adventurer', 'fun-emoji', 'lorelei'];
-    const randomStyle = styles[Math.floor(Math.random() * styles.length)];
-    const randomSeedNum = Math.floor(Math.random() * 100000);
-    setSelectedSeed(`${randomStyle}:hero_${randomSeedNum}`);
+    const N = filteredPresets.length;
+    if (!N) return;
+    let nextActual = Math.floor(Math.random() * N);
+    if (nextActual === actualIndex && N > 1) {
+      nextActual = (nextActual + 1) % N;
+    }
+    selectPresetByActualIndex(nextActual);
   };
 
   const handleConfirm = () => {
@@ -106,34 +243,6 @@ export default function AvatarPickerModal({
 
         {/* Content Body */}
         <div className="p-6 overflow-y-auto space-y-6">
-          {/* Current Selection Live Preview Banner */}
-          <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
-            <div className="relative">
-              <div className="flex h-24 w-24 items-center justify-center rounded-full bg-white shadow-md border-3 border-[#4255FF] p-1">
-                <UserAvatar seed={selectedSeed} size={88} className="w-full h-full" />
-              </div>
-              <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-[#4255FF] text-white text-xs shadow-sm">
-                ✓
-              </span>
-            </div>
-            <div className="text-center sm:text-left flex-1">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#4255FF]">Selected Avatar</p>
-              <h3 className="font-heading text-lg font-bold text-slate-800 mt-0.5">
-                {PRESET_AVATARS.find((p) => p.seed === selectedSeed)?.name || 'Custom / Surprise Seed'}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                This avatar will be visible on your dashboard, profile, and classroom activities.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleRandomize}
-              className="flex items-center gap-2 rounded-xl bg-white px-3.5 py-2.5 text-xs font-bold text-[#4255FF] border border-[#4255FF]/30 shadow-xs hover:bg-[#EDF0FF] transition cursor-pointer"
-            >
-              <span>🎲</span> Surprise Me!
-            </button>
-          </div>
-
           {/* Category Filter Pills */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             {categories.map((cat) => (
@@ -152,35 +261,101 @@ export default function AvatarPickerModal({
             ))}
           </div>
 
-          {/* Avatar Presets Grid */}
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3">
-            {filteredPresets.map((avatar) => {
-              const isSelected = selectedSeed === avatar.seed;
-              return (
-                <button
-                  key={avatar.id}
-                  type="button"
-                  onClick={() => setSelectedSeed(avatar.seed)}
-                  className={`group relative flex flex-col items-center p-2.5 rounded-2xl border-2 transition cursor-pointer text-center ${
-                    isSelected
-                      ? 'border-[#4255FF] bg-[#EDF0FF]/50 shadow-md ring-2 ring-[#4255FF]/20 scale-102'
-                      : 'border-slate-100 bg-white hover:border-slate-300 hover:bg-slate-50'
+          {/* Reference-Image Style Cover-flow Stage (Transparent Background & Fixed Centering) */}
+          <div className="space-y-3">
+            <div
+              className="relative w-full h-44 sm:h-48 rounded-3xl overflow-hidden select-none bg-transparent flex items-center justify-center border border-slate-200/90 cursor-grab active:cursor-grabbing"
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+              onMouseDown={handleMouseDown}
+              onMouseUp={handleMouseUp}
+            >
+              {/* Top Pointer Arrow */}
+              <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 pointer-events-none drop-shadow-xs">
+                <svg width="22" height="13" viewBox="0 0 22 13" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M9.268 11.536a2 2 0 003.464 0l7.268-9.536A2 2 0 0018.268 0H3.732a2 2 0 00-1.732 2l7.268 9.536z" fill="#4255FF" />
+                </svg>
+              </div>
+
+              {/* Bottom Pointer Arrow */}
+              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 pointer-events-none drop-shadow-xs">
+                <svg width="22" height="13" viewBox="0 0 22 13" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M9.268 1.464a2 2 0 013.464 0l7.268 9.536A2 2 0 0118.268 13H3.732a2 2 0 01-1.732-2l7.268-9.536z" fill="#4255FF" />
+                </svg>
+              </div>
+
+              {/* Left Arrow Button */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handlePrev();
+                }}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 z-30 h-9 w-9 rounded-full bg-white border border-slate-200 text-slate-600 hover:text-[#4255FF] hover:border-[#4255FF] shadow-xs flex items-center justify-center transition cursor-pointer active:scale-90"
+                aria-label="Previous avatar"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
+                </svg>
+              </button>
+
+              {/* Right Arrow Button */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleNext();
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 z-30 h-9 w-9 rounded-full bg-white border border-slate-200 text-slate-600 hover:text-[#4255FF] hover:border-[#4255FF] shadow-xs flex items-center justify-center transition cursor-pointer active:scale-90"
+                aria-label="Next avatar"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
+
+              {/* Sliding Avatars Horizontal Track: Seamless Infinite Loop */}
+              <div className="w-full overflow-hidden relative h-full flex items-center pointer-events-auto">
+                <div
+                  onTransitionEnd={handleTransitionEnd}
+                  className={`absolute left-1/2 top-1/2 -translate-y-1/2 flex items-center will-change-transform ${
+                    isTransitioning ? 'transition-transform duration-300 ease-out' : 'transition-none'
                   }`}
+                  style={{
+                    transform: `translateX(-${(virtualIndex * 110) + 55}px)`,
+                  }}
                 >
-                  <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full bg-slate-50 p-1 mb-1.5 group-hover:scale-105 transition-transform">
-                    <UserAvatar seed={avatar.seed} size={56} className="w-full h-full" />
-                  </div>
-                  <span className="text-[11px] font-bold text-slate-700 truncate w-full">
-                    {avatar.name}
-                  </span>
-                  {isSelected && (
-                    <span className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#4255FF] text-white text-[9px] font-bold">
-                      ✓
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                  {extendedPresets.map((avatar, idx) => {
+                    const isCenter = virtualIndex === idx;
+                    const dist = Math.abs(idx - virtualIndex);
+
+                    return (
+                      <div
+                        key={avatar.uniqueKey}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsTransitioning(true);
+                          setVirtualIndex(idx);
+                        }}
+                        className="w-[110px] flex items-center justify-center shrink-0 cursor-pointer transition-all duration-300"
+                      >
+                        <div
+                          className={`rounded-full flex items-center justify-center overflow-hidden transition-all duration-300 bg-white ${
+                            isCenter
+                              ? 'w-24 h-24 sm:w-26 sm:h-26 ring-4 ring-[#4255FF] shadow-lg scale-115 z-20'
+                              : dist === 1
+                              ? 'w-18 h-18 sm:w-20 sm:h-20 ring-2 ring-slate-200 shadow-xs opacity-75 scale-95 z-10 hover:opacity-100 hover:scale-100'
+                              : 'w-14 h-14 sm:w-16 sm:h-16 ring-2 ring-slate-200/60 shadow-xs opacity-40 scale-85 z-0 hover:opacity-75 hover:scale-90'
+                          }`}
+                        >
+                          <UserAvatar seed={avatar.seed} size={isCenter ? 104 : 80} className="w-full h-full object-cover" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

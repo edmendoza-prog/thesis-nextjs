@@ -166,10 +166,15 @@
   --font-body: var(--font-body, 'Inter', system-ui, sans-serif);
   --font-sans: var(--font-body, 'Inter', system-ui, sans-serif);
   --font-nunito: var(--font-nunito, 'Nunito', 'Plus Jakarta Sans', system-ui, sans-serif);
+  --font-titan: var(--font-titan, 'Titan One', cursive, sans-serif);
 }
 
 .font-nunito {
   font-family: var(--font-nunito);
+}
+
+.font-titan {
+  font-family: var(--font-titan);
 }
 
 body {

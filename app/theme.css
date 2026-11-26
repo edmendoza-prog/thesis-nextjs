@@ -1,0 +1,151 @@
+/* ==========================================================================
+   Go Learning — "Happy Learning World" Official Theme Tokens
+   ========================================================================== */
+
+:root {
+  /* Brand Palette (Official) */
+  --sky-blue:  #4F9CF9;
+  --mint:      #68DDB5;
+  --sunshine:  #FFD166;
+  --coral:     #FF8275;
+  --cream:     #FFF9ED;
+
+  /* Sky Blue scale */
+  --sky-50:  #EAF3FF;
+  --sky-100: #D3E6FE;
+  --sky-600: #2F6FD0;   /* buttons with white text, links, hover */
+  --sky-700: #2457A8;   /* pressed */
+
+  /* Mint scale */
+  --mint-50:  #E6F8F1;
+  --mint-700: #1F7A5C;  /* text on mint tint */
+
+  /* Sunshine scale */
+  --sun-50:  #FFF4D6;
+  --sun-700: #8A6410;   /* text on sun tint */
+
+  /* Coral scale */
+  --coral-50:  #FFEDEA;
+  --coral-700: #B8382C; /* text on coral tint, delete icons */
+
+  /* Surfaces */
+  --bg-app:  var(--cream);
+  --bg-card: #FFFFFF;
+
+  /* Dark panels (sidebar, hero, game screens): navy tinted from Sky Blue */
+  --nav-bg:        #1B2B4B;
+  --nav-bg-active: linear-gradient(135deg, var(--sky-blue), var(--sky-600));
+  --hero-gradient: linear-gradient(135deg, #1B2B4B 0%, #2457A8 70%, var(--sky-blue) 100%);
+
+  /* Text + lines */
+  --ink:        #1F2A44;
+  --text-body:  #4A5675;
+  --text-muted: #7A859E;
+  --border:     #EFE6D2;  /* warm line that sits well on cream */
+
+  /* Shape + depth */
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+  --shadow-card: 0 6px 20px rgba(79,156,249,.14);
+  --shadow-pop:  0 5px 0 rgba(27,43,75,.18);  /* chunky toy-button feel */
+  --shadow-pop-active: 0 2px 0 rgba(27,43,75,.18);
+}
+
+/* ==========================================================================
+   Typography & Base Surface Defaults
+   ========================================================================== */
+
+h1, h2, h3, h4, h5, h6, .font-heading {
+  font-family: var(--font-heading, 'Baloo 2', 'Fredoka', system-ui, sans-serif);
+}
+
+body {
+  background-color: var(--bg-app);
+  color: var(--ink);
+  font-family: var(--font-body, 'Nunito', system-ui, sans-serif);
+}
+
+/* ==========================================================================
+   Token Helper Classes (Gradients, Shadows, Radius, Surfaces)
+   ========================================================================== */
+
+.bg-nav-active {
+  background-image: var(--nav-bg-active);
+}
+
+.bg-hero-gradient {
+  background-image: var(--hero-gradient);
+}
+
+.shadow-card {
+  box-shadow: var(--shadow-card);
+}
+
+.shadow-pop {
+  box-shadow: var(--shadow-pop);
+}
+
+/* ==========================================================================
+   Micro-Interactions (CSS Only, 150-200ms ease, prefers-reduced-motion safe)
+   ========================================================================== */
+
+button:not(:disabled),
+.btn-interactive {
+  transition:
+    transform 175ms ease,
+    box-shadow 175ms ease,
+    background-color 175ms ease,
+    border-color 175ms ease,
+    color 175ms ease,
+    opacity 175ms ease;
+}
+
+button:not(:disabled):hover,
+.btn-interactive:hover {
+  transform: translateY(-2px);
+}
+
+button:not(:disabled):active,
+.btn-interactive:active {
+  transform: translateY(2px);
+}
+
+button.shadow-pop:not(:disabled):active,
+.btn-interactive.shadow-pop:active {
+  box-shadow: var(--shadow-pop-active);
+}
+
+.card-interactive {
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.card-interactive:hover {
+  transform: translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled),
+  .btn-interactive,
+  .card-interactive {
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      color 150ms ease,
+      opacity 150ms ease !important;
+    transform: none !important;
+  }
+
+  button:not(:disabled):hover,
+  button:not(:disabled):active,
+  .btn-interactive:hover,
+  .btn-interactive:active,
+  .card-interactive:hover {
+    transform: none !important;
+  }
+}
+

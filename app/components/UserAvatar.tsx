@@ -25,13 +25,34 @@ export default function UserAvatar({
     rawSeed = 'User';
   }
 
-  if (rawSeed.includes(':')) {
-    const colonIndex = rawSeed.indexOf(':');
-    selectedStyle = rawSeed.substring(0, colonIndex);
-    rawSeed = rawSeed.substring(colonIndex + 1);
-  }
+  let avatarUrl = '';
 
-  const avatarUrl = `https://api.dicebear.com/10.x/${encodeURIComponent(selectedStyle)}/svg?seed=${encodeURIComponent(rawSeed)}&size=${size}`;
+  // Direct image paths (e.g., /mockup-assets/avatar_1.png) or full external URLs
+  if (
+    rawSeed.startsWith('/') ||
+    rawSeed.startsWith('http://') ||
+    rawSeed.startsWith('https://')
+  ) {
+    avatarUrl = rawSeed;
+  } else if (rawSeed.startsWith('mockup-assets/')) {
+    avatarUrl = `/${rawSeed}`;
+  } else if (/^avatar_\d+(\.png)?$/i.test(rawSeed)) {
+    const filename = rawSeed.endsWith('.png') ? rawSeed : `${rawSeed}.png`;
+    avatarUrl = `/mockup-assets/${filename}`;
+  } else {
+    if (rawSeed.includes(':')) {
+      const colonIndex = rawSeed.indexOf(':');
+      selectedStyle = rawSeed.substring(0, colonIndex);
+      rawSeed = rawSeed.substring(colonIndex + 1);
+    }
+
+    if (selectedStyle === 'mockup' || selectedStyle === 'local') {
+      const filename = rawSeed.endsWith('.png') ? rawSeed : `${rawSeed}.png`;
+      avatarUrl = `/mockup-assets/${filename}`;
+    } else {
+      avatarUrl = `https://api.dicebear.com/10.x/${encodeURIComponent(selectedStyle)}/svg?seed=${encodeURIComponent(rawSeed)}&size=${size}`;
+    }
+  }
 
   return (
     <img
@@ -42,6 +63,14 @@ export default function UserAvatar({
       className={`rounded-circle rounded-full object-cover ${className} ${onClick ? 'cursor-pointer' : ''}`.trim()}
       onClick={onClick}
       loading="lazy"
+      onError={(e) => {
+        // Graceful fallback to Dicebear if an image path fails to load
+        const target = e.currentTarget;
+        if (!target.dataset.fallbackApplied) {
+          target.dataset.fallbackApplied = 'true';
+          target.src = `https://api.dicebear.com/10.x/avataaars/svg?seed=${encodeURIComponent(rawSeed || 'User')}&size=${size}`;
+        }
+      }}
     />
   );
 }

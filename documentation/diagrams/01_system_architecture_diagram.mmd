@@ -1,0 +1,53 @@
+flowchart TB
+    subgraph ClientTier["PRESENTATION LAYER (Browser / Client Tier)"]
+        PublicUI["Public Pages<br/>(/, /courses, /login)"]
+        TeacherUI["Teacher Portal UI<br/>(/dashboard, /classes, /students,<br/>/grades, /library, /live-class-activities)"]
+        StudentUI["Student Portal UI<br/>(/student-dashboard, /lesson,<br/>/assessment, /profile)"]
+        DocParser["Client Document Parser<br/>(lib/documentParser.ts:<br/>pdfjs-dist, mammoth, jszip)"]
+        GameEngine["Interactive Games & Audio<br/>(Palosebo, Tug of War, Picker Wheel,<br/>Web Audio API, canvas-confetti)"]
+    end
+
+    subgraph AppTier["APPLICATION & BUSINESS LOGIC LAYER (Next.js Server Route Handlers)"]
+        AuthMiddleware["Auth & Session Service<br/>(lib/auth.ts: jose HS256 JWT +<br/>node:crypto scrypt)"]
+        AuthAPI["Auth API Routes<br/>(/api/auth/login, register, logout)"]
+        TeacherAPI["Teacher API Routes<br/>(/api/teacher/dashboard, grades,<br/>students, attendance, library,<br/>live-games, profile, [section])"]
+        StudentAPI["Student API Routes<br/>(/api/student/classes, activities,<br/>lessons, live-games, notifications, profile)"]
+        AIService["AI Generation & NLP Fallback Route<br/>(/api/ai/generate)"]
+        BadgeEngine["Gamification & EXP Engine<br/>(lib/badges.ts: 27 Badges & 10 Levels)"]
+    end
+
+    subgraph DataAccessTier["DATA ACCESS LAYER"]
+        DBAdapter["SQL Compatibility & Pool Adapter<br/>(lib/db.ts: translateMysqlToPostgres + pg.Pool)"]
+        FileFS["Node.js File System (fs.promises)<br/>(public/uploads/lessons & lesson_bg)"]
+    end
+
+    subgraph DataTier["DATABASE & STORAGE LAYER"]
+        SupabasePG[("Supabase PostgreSQL Database<br/>(14 Relational Tables)")]
+        StaticUploads[("Local Static Upload Storage<br/>(/public/uploads/*)")]
+    end
+
+    subgraph ExternalTier["EXTERNAL SERVICES & APIS"]
+        OpenAI["OpenAI Chat Completions API<br/>(gpt-4o-mini / gpt-4.1-mini)"]
+        DiceBear["DiceBear Avatar HTTP API<br/>(api.dicebear.com/10.x)"]
+        CDNs["Google Fonts & jsDelivr CDN<br/>(RemixIcon v4.0.0)"]
+    end
+
+    PublicUI & TeacherUI & StudentUI -->|HTTP fetch + Cookie| AuthAPI
+    TeacherUI -->|HTTP fetch + lms_teacher_session| TeacherAPI
+    StudentUI -->|HTTP fetch + lms_student_session| StudentAPI
+    TeacherUI --> DocParser
+    TeacherUI & StudentUI --> GameEngine
+    DocParser -->|Extracted Text JSON| AIService
+    TeacherUI & StudentUI -->|Translation / Game Qs| AIService
+
+    AuthAPI & TeacherAPI & StudentAPI --> AuthMiddleware
+    StudentAPI & TeacherAPI --> BadgeEngine
+    AuthAPI & TeacherAPI & StudentAPI & BadgeEngine --> DBAdapter
+    TeacherAPI -->|Multipart FormData| FileFS
+    FileFS --> StaticUploads
+    StaticUploads -->|Static Asset HTTP| StudentUI & TeacherUI
+
+    DBAdapter -->|SSL TCP Port 5432| SupabasePG
+    AIService -->|HTTPS Bearer OPENAI_API_KEY| OpenAI
+    TeacherUI & StudentUI -->|SVG Image Request| DiceBear
+    PublicUI & TeacherUI & StudentUI -->|Stylesheets & Fonts| CDNs

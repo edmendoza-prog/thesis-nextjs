@@ -4,7 +4,7 @@ import Link from 'next/link';
 
 export function GoLearningLogo({
   inverted = false,
-  subtitle = 'Teacher Workspace',
+  subtitle,
 }: {
   inverted?: boolean;
   subtitle?: string;
@@ -21,12 +21,14 @@ export function GoLearningLogo({
         </svg>
       </span>
       <span className="flex flex-col leading-tight">
-        <span className={`text-lg font-bold tracking-tight ${inverted ? 'text-white' : 'text-slate-900'}`}>
+        <span className={`text-xl tracking-tight font-[family-name:var(--font-titan),system-ui] ${inverted ? 'text-white' : 'text-slate-900'}`}>
           GO Learning
         </span>
-        <span className={`text-[11px] font-medium ${inverted ? 'text-slate-300' : 'text-slate-500'}`}>
-          {subtitle}
-        </span>
+        {subtitle && (
+          <span className={`text-[11px] font-medium ${inverted ? 'text-slate-300' : 'text-slate-500'}`}>
+            {subtitle}
+          </span>
+        )}
       </span>
     </span>
   );
