@@ -163,7 +163,8 @@ async function fetchChatCompletion(
   modelCandidates: string[],
   messages: any[],
   systemPrompt?: string,
-  timeoutMs: number = 22000
+  timeoutMs: number = 45000,
+  jsonMode: boolean = false
 ) {
   const candidates = [...new Set(modelCandidates.filter((model) => Boolean(model && model.trim())))];
   let lastError: any = null;
@@ -173,6 +174,21 @@ async function fetchChatCompletion(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
+      const requestBody: Record<string, any> = {
+        model,
+        temperature: 0.4,
+        messages: systemPrompt
+          ? [
+              { role: 'system', content: systemPrompt },
+              ...messages,
+            ]
+          : messages,
+      };
+
+      if (jsonMode) {
+        requestBody.response_format = { type: 'json_object' };
+      }
+
       const response = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -180,16 +196,7 @@ async function fetchChatCompletion(
           'Authorization': `Bearer ${apiKey}`,
         },
         signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          temperature: 0.4,
-          messages: systemPrompt
-            ? [
-                { role: 'system', content: systemPrompt },
-                ...messages,
-              ]
-            : messages,
-        }),
+        body: JSON.stringify(requestBody),
       });
 
       clearTimeout(timer);
@@ -277,7 +284,8 @@ async function handleQuestionTranslation(
         modelCandidates,
         [{ role: 'user', content: userContent }],
         systemPrompt,
-        15000
+        25000,
+        true
       );
 
       const rawContent = data.choices[0]?.message?.content || '{}';
@@ -331,14 +339,23 @@ function parseLessonFacts(rawText: string) {
     .replace(/===\s*Slide\s*\d+\s*===/gi, '. ')
     .replace(/---\s*Page\s*\d+\s*---/gi, '. ')
     .replace(/\[Slide\s*\d+\s*Speaker Notes\]:/gi, '. ')
+    .replace(/\bWHAT YOU CAN LEARN\s*\d*\b/gi, '. ')
+    .replace(/\bLEARNING OBJECTIVES?\b:?/gi, '. ')
+    .replace(/\bTABLE OF CONTENTS\b:?/gi, '. ')
     .replace(/\r?\n+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
   const rawSentences = cleaned
     .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 20 && s.length <= 260 && /[a-zA-Z]{3,}/.test(s));
+    .map((s) => s.replace(/^\d+[\.\)\s]+/, '').trim())
+    .filter(
+      (s) =>
+        s.length >= 25 &&
+        s.length <= 260 &&
+        /[a-zA-Z]{3,}/.test(s) &&
+        !/^(explain|describe|identify|list|define|discuss|understand)\s+(why|how|what|the)\b/i.test(s)
+    );
 
   const sentences = rawSentences.length > 0
     ? rawSentences
@@ -691,15 +708,21 @@ async function generateSingleCriterionWithAI(
 }`;
   }
 
-  const prompt = `Based on the following lesson content, generate ${count} "${criterion.questionType}" questions for the ${assessmentName} section "${criterion.name}".
+  const prompt = `Based on the following lesson content, generate ${count} high-quality "${criterion.questionType}" questions for the ${assessmentName} section "${criterion.name}".
+
+PEDAGOGICAL & QUALITY RULES:
+1. Write natural, clear, standalone academic questions that test genuine comprehension of the lesson's concepts, facts, definitions, and cause-and-effect relationships.
+2. Ignore document metadata, slide numbers, page markers, table-of-contents lines, or syllabus/learning-objective headings (e.g., "WHAT YOU CAN LEARN", "LEARNING OBJECTIVES", numbered bullet titles).
+3. Do NOT copy raw heading fragments verbatim into robotic templates like 'which concept is highlighted in the statement: "..."'. Ask direct, meaningful questions instead.
+4. For Multiple Choice questions, ensure all 4 options are plausible and grammatically consistent, with exactly ONE unambiguously correct answer.
 
 LESSON CONTENT:
-${lessonText.slice(0, 6500)}
+${lessonText.slice(0, 7500)}
 
 SCHEMA REQUIREMENT:
 ${schemaInstruction}
 
-Return ONLY valid JSON in this exact format:
+Return ONLY a valid JSON object in this exact format:
 {
   "criteriaId": ${criterion.id},
   "criteriaName": ${JSON.stringify(criterion.name)},
@@ -712,8 +735,9 @@ Return ONLY valid JSON in this exact format:
     apiKey,
     getModelCandidates(),
     [{ role: 'user', content: prompt }],
-    'You are an expert teacher and educational test creator. Always respond with valid JSON only.',
-    22000
+    'You are an expert teacher and educational assessment creator. Write natural, well-crafted comprehension questions based strictly on the provided lesson content. Always respond with valid JSON only.',
+    45000,
+    true
   );
 
   const content = data.choices[0]?.message?.content || '{}';
@@ -778,22 +802,26 @@ REQUIREMENTS:
    - "question": A clear, direct, and interesting question based on the provided material.
    - "answer": A concise, accurate, unambiguous answer (1 to 5 words).
 2. The questions should test understanding of key concepts, definitions, names, historical events, facts, or numbers mentioned in the text.
-3. Keep the tone engaging and appropriate for students.
+3. Ignore slide numbers, section headers, and learning-objective labels (e.g., "WHAT YOU CAN LEARN").
+4. Keep the tone engaging and appropriate for students.
 
-CRITICAL: Return ONLY a valid JSON array of objects with the exact schema:
-[
-  {
-    "question": "What is the largest organ of the human body?",
-    "answer": "Skin"
-  }
-]`;
+CRITICAL: Return ONLY a valid JSON object with the exact schema:
+{
+  "questions": [
+    {
+      "question": "What is the largest organ of the human body?",
+      "answer": "Skin"
+    }
+  ]
+}`;
 
       const data = await fetchChatCompletion(
         apiKey,
         getModelCandidates(),
         [{ role: 'user', content: prompt }],
         'You are an expert teacher creating fun classroom quiz games. Always return valid JSON only.',
-        20000
+        30000,
+        true
       );
 
       const content = data.choices[0]?.message?.content || '[]';
