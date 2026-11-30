@@ -271,45 +271,6 @@ function LibraryContent() {
   const [newStudentCount, setNewStudentCount] = useState(25);
   const [isSubmittingSection, setIsSubmittingSection] = useState(false);
 
-  // Background Options for Lesson
-  const LESSON_BG_OPTIONS = [
-    {
-      id: 'rolling-hills',
-      name: 'Scenic Rolling Hills',
-      url: '/images/lesson_upload_bg.jpg',
-      tag: 'Default Scenic',
-      previewColor: 'from-sky-400 to-emerald-400',
-    },
-    {
-      id: 'classroom',
-      name: 'Modern Classroom',
-      url: '/images/classroom-hero.png',
-      tag: 'Classroom',
-      previewColor: 'from-blue-600 to-indigo-700',
-    },
-    {
-      id: 'dashboard',
-      name: 'Cosmic Sky',
-      url: '/images/dashboard-hero.png',
-      tag: 'Space',
-      previewColor: 'from-violet-600 to-indigo-900',
-    },
-    {
-      id: 'login-art',
-      name: 'Blue Study Desk',
-      url: '/images/login-bg.jpg',
-      tag: 'Study Room',
-      previewColor: 'from-blue-500 to-cyan-600',
-    },
-    {
-      id: 'minimal',
-      name: 'Clean Plain White',
-      url: '',
-      tag: 'Minimal',
-      previewColor: 'from-slate-100 to-slate-200',
-    },
-  ];
-
   // Upload Lesson modal state
   const [showUploadLessonModal, setShowUploadLessonModal] = useState(false);
   const [lessonSourceMode, setLessonSourceMode] = useState<'file' | 'manual'>('file');
@@ -320,7 +281,7 @@ function LibraryContent() {
   const [lessonFileType, setLessonFileType] = useState<'pdf' | 'slides' | 'video' | 'doc'>('pdf');
   const [lessonPagesOrDuration, setLessonPagesOrDuration] = useState('');
   const [lessonNotes, setLessonNotes] = useState('');
-  const [lessonBgImage, setLessonBgImage] = useState<string>('/images/lesson_upload_bg.jpg');
+  const [lessonBgImage, setLessonBgImage] = useState<string>('');
   const [customBgFile, setCustomBgFile] = useState<File | null>(null);
   const [customBgPreview, setCustomBgPreview] = useState<string | null>(null);
   const [lessonIsVisible, setLessonIsVisible] = useState(true);
@@ -390,7 +351,7 @@ function LibraryContent() {
     setLessonFileType('pdf');
     setLessonPagesOrDuration('');
     setLessonNotes('');
-    setLessonBgImage('/images/lesson_upload_bg.jpg');
+    setLessonBgImage('');
     setCustomBgFile(null);
     setCustomBgPreview(null);
     setLessonIsVisible(true);
@@ -1058,13 +1019,24 @@ function LibraryContent() {
                       Customize Lesson Background
                     </label>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Choose or upload a scenic background for student reading & study mode
+                      Upload a custom background image for student reading & study mode
                     </p>
                   </div>
-                  {lessonBgImage && (
-                    <span className="text-[10px] font-bold text-[#4255FF] bg-[#EDF0FF] px-2 py-0.5 rounded-md border border-[#BAC4FF]">
-                      Background Active
-                    </span>
+                  {customBgFile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLessonBgImage('');
+                        setCustomBgFile(null);
+                        setCustomBgPreview(null);
+                        if (customBgInputRef.current) {
+                          customBgInputRef.current.value = '';
+                        }
+                      }}
+                      className="text-[10px] font-bold text-red-500 hover:text-red-600 bg-red-50 px-2 py-0.5 rounded-md border border-red-200 cursor-pointer"
+                    >
+                      Remove Background
+                    </button>
                   )}
                 </div>
 
@@ -1081,100 +1053,41 @@ function LibraryContent() {
                   className="hidden"
                 />
 
-                {/* Preset cards grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {LESSON_BG_OPTIONS.map((bg) => {
-                    const isSelected = lessonBgImage === bg.url && !customBgFile;
-                    return (
-                      <button
-                        key={bg.id}
-                        type="button"
-                        onClick={() => {
-                          setLessonBgImage(bg.url);
-                          setCustomBgFile(null);
-                          setCustomBgPreview(null);
-                        }}
-                        className={`group relative overflow-hidden rounded-xl border text-left p-2 transition cursor-pointer flex flex-col justify-between h-20 ${
-                          isSelected
-                            ? 'border-[#4255FF] ring-2 ring-[#4255FF]/30 shadow-xs'
-                            : 'border-slate-200 hover:border-slate-300 bg-white'
-                        }`}
+                {/* Upload Custom BG Card */}
+                <button
+                  type="button"
+                  onClick={() => customBgInputRef.current?.click()}
+                  className={`group relative w-full overflow-hidden rounded-xl border border-dashed text-left p-3 transition cursor-pointer flex flex-col items-center justify-center text-center h-24 ${
+                    customBgFile
+                      ? 'border-[#4255FF] ring-2 ring-[#4255FF]/30 bg-indigo-50/70 shadow-xs'
+                      : 'border-indigo-200 hover:border-[#4255FF] hover:bg-white bg-white/70'
+                  }`}
+                >
+                  {customBgPreview ? (
+                    <>
+                      <div
+                        className="absolute inset-0 bg-cover bg-center"
+                        style={{ backgroundImage: `url('${customBgPreview}')` }}
                       >
-                        {bg.url ? (
-                          <div
-                            className="absolute inset-0 bg-cover bg-center transition-transform group-hover:scale-105"
-                            style={{ backgroundImage: `url('${bg.url}')` }}
-                          >
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
-                          </div>
-                        ) : (
-                          <div className="absolute inset-0 bg-gradient-to-br from-slate-100 to-slate-200" />
-                        )}
-
-                        <div className="relative z-10 flex items-center justify-between w-full">
-                          <span
-                            className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
-                              isSelected
-                                ? 'bg-[#4255FF] text-white'
-                                : 'bg-black/40 text-white backdrop-blur-2xs'
-                            }`}
-                          >
-                            {bg.tag}
-                          </span>
-                          {isSelected && (
-                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#4255FF] text-white text-[10px] shadow-xs">
-                              ✓
-                            </span>
-                          )}
-                        </div>
-
-                        <span
-                          className={`relative z-10 text-[11px] font-bold line-clamp-1 ${
-                            bg.url ? 'text-white drop-shadow-xs' : 'text-slate-700'
-                          }`}
-                        >
-                          {bg.name}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  {/* Upload Custom BG Card */}
-                  <button
-                    type="button"
-                    onClick={() => customBgInputRef.current?.click()}
-                    className={`group relative overflow-hidden rounded-xl border border-dashed text-left p-2 transition cursor-pointer flex flex-col items-center justify-center text-center h-20 ${
-                      customBgFile
-                        ? 'border-[#4255FF] ring-2 ring-[#4255FF]/30 bg-indigo-50/70 shadow-xs'
-                        : 'border-indigo-200 hover:border-[#4255FF] hover:bg-white bg-white/70'
-                    }`}
-                  >
-                    {customBgPreview ? (
-                      <>
-                        <div
-                          className="absolute inset-0 bg-cover bg-center"
-                          style={{ backgroundImage: `url('${customBgPreview}')` }}
-                        >
-                          <div className="absolute inset-0 bg-black/60" />
-                        </div>
-                        <span className="relative z-10 text-[9px] font-bold uppercase text-white bg-[#4255FF] px-1.5 py-0.5 rounded mb-0.5">
-                          ✓ Custom Upload
-                        </span>
-                        <span className="relative z-10 text-[10px] text-white/90 font-medium truncate max-w-[90%]">
-                          {customBgFile?.name}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EDF0FF] text-[#4255FF] mb-1 group-hover:scale-110 transition-transform">
-                          <Icon type="plus" className="h-4 w-4" />
-                        </div>
-                        <span className="text-[11px] font-bold text-[#4255FF]">Upload Custom</span>
-                        <span className="text-[9px] text-slate-400">JPG, PNG, WebP</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                        <div className="absolute inset-0 bg-black/55" />
+                      </div>
+                      <span className="relative z-10 text-[10px] font-bold uppercase text-white bg-[#4255FF] px-2 py-0.5 rounded mb-1">
+                        ✓ Custom Upload
+                      </span>
+                      <span className="relative z-10 text-xs text-white/95 font-semibold truncate max-w-[90%]">
+                        {customBgFile?.name}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EDF0FF] text-[#4255FF] mb-1 group-hover:scale-110 transition-transform">
+                        <Icon type="plus" className="h-4 w-4" />
+                      </div>
+                      <span className="text-xs font-bold text-[#4255FF]">Upload Custom</span>
+                      <span className="text-[10px] text-slate-400">JPG, PNG, WebP</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               {/* Visibility Checkbox */}

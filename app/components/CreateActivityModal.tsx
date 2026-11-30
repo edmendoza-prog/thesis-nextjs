@@ -162,6 +162,14 @@ export default function CreateActivityModal({
     >
   >({});
   const [translatedQuestionsVisible, setTranslatedQuestionsVisible] = useState<Record<string, boolean>>({});
+  const [editingQuestions, setEditingQuestions] = useState<Record<string, boolean>>({});
+
+  const toggleEditQuestion = (qKey: string) => {
+    setEditingQuestions((prev) => ({
+      ...prev,
+      [qKey]: !prev[qKey],
+    }));
+  };
 
   // Reset or initialize on open
   useEffect(() => {
@@ -446,6 +454,7 @@ export default function CreateActivityModal({
       setGeneratedGroups(formattedGroups);
       setShowQuestionsPreview(true);
       setCollapsedGroupIds({});
+      setEditingQuestions({});
 
       setTimeout(() => {
         previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -466,7 +475,7 @@ export default function CreateActivityModal({
     await runQuestionGeneration();
   };
 
-  // Correct Answer Management Handlers
+  // Question & Answer Editing Handlers
   const handleSetOptionCorrect = (groupId: number, qIdx: number, optionId: string) => {
     setGeneratedGroups((prev) =>
       prev.map((group) => {
@@ -486,7 +495,7 @@ export default function CreateActivityModal({
     );
   };
 
-  const handleSetExpectedAnswer = (groupId: number, qIdx: number, expectedAnswer: string) => {
+  const handleSetExpectedAnswer = (groupId: number, qIdx: number, expectedAnswer: string, qKey?: string) => {
     setGeneratedGroups((prev) =>
       prev.map((group) => {
         if (group.id !== groupId) return group;
@@ -497,6 +506,131 @@ export default function CreateActivityModal({
         return { ...group, questions: updatedQuestions };
       })
     );
+    if (qKey && translatedQuestionsVisible[qKey] && questionTranslations[qKey]?.[questionTargetLang]) {
+      setQuestionTranslations((prev) => ({
+        ...prev,
+        [qKey]: {
+          ...prev[qKey],
+          [questionTargetLang]: {
+            ...prev[qKey][questionTargetLang],
+            expectedAnswer,
+          },
+        },
+      }));
+    }
+  };
+
+  const handleUpdateQuestionPrompt = (groupId: number, qIdx: number, newPrompt: string, qKey: string) => {
+    setGeneratedGroups((prev) =>
+      prev.map((group) => {
+        if (group.id !== groupId) return group;
+        const updatedQuestions = group.questions.map((q, idx) => {
+          if (idx !== qIdx) return q;
+          return { ...q, prompt: newPrompt };
+        });
+        return { ...group, questions: updatedQuestions };
+      })
+    );
+    if (translatedQuestionsVisible[qKey] && questionTranslations[qKey]?.[questionTargetLang]) {
+      setQuestionTranslations((prev) => ({
+        ...prev,
+        [qKey]: {
+          ...prev[qKey],
+          [questionTargetLang]: {
+            ...prev[qKey][questionTargetLang],
+            prompt: newPrompt,
+          },
+        },
+      }));
+    }
+  };
+
+  const handleUpdateOptionText = (groupId: number, qIdx: number, optionId: string, newText: string, qKey: string) => {
+    setGeneratedGroups((prev) =>
+      prev.map((group) => {
+        if (group.id !== groupId) return group;
+        const updatedQuestions = group.questions.map((q, idx) => {
+          if (idx !== qIdx) return q;
+          return {
+            ...q,
+            options: (q.options || []).map((opt) =>
+              opt.id === optionId ? { ...opt, text: newText } : opt
+            ),
+          };
+        });
+        return { ...group, questions: updatedQuestions };
+      })
+    );
+    if (translatedQuestionsVisible[qKey] && questionTranslations[qKey]?.[questionTargetLang]) {
+      setQuestionTranslations((prev) => {
+        const currentLangData = prev[qKey]?.[questionTargetLang];
+        if (!currentLangData) return prev;
+        return {
+          ...prev,
+          [qKey]: {
+            ...prev[qKey],
+            [questionTargetLang]: {
+              ...currentLangData,
+              options: (currentLangData.options || []).map((opt) =>
+                opt.id.toLowerCase() === optionId.toLowerCase() ? { ...opt, text: newText } : opt
+              ),
+            },
+          },
+        };
+      });
+    }
+  };
+
+  const handleUpdateMatchingPair = (
+    groupId: number,
+    qIdx: number,
+    pairIdx: number,
+    field: 'item' | 'match',
+    newValue: string
+  ) => {
+    setGeneratedGroups((prev) =>
+      prev.map((group) => {
+        if (group.id !== groupId) return group;
+        const updatedQuestions = group.questions.map((q, idx) => {
+          if (idx !== qIdx) return q;
+          const updatedPairs = (q.pairs || []).map((pair, pIdx) =>
+            pIdx === pairIdx ? { ...pair, [field]: newValue } : pair
+          );
+          return {
+            ...q,
+            pairs: updatedPairs,
+            columnA: updatedPairs.map((p) => p.item),
+            columnB: updatedPairs.map((p) => p.match),
+          };
+        });
+        return { ...group, questions: updatedQuestions };
+      })
+    );
+  };
+
+  const handleUpdateExplanation = (groupId: number, qIdx: number, newExplanation: string, qKey: string) => {
+    setGeneratedGroups((prev) =>
+      prev.map((group) => {
+        if (group.id !== groupId) return group;
+        const updatedQuestions = group.questions.map((q, idx) => {
+          if (idx !== qIdx) return q;
+          return { ...q, explanation: newExplanation };
+        });
+        return { ...group, questions: updatedQuestions };
+      })
+    );
+    if (translatedQuestionsVisible[qKey] && questionTranslations[qKey]?.[questionTargetLang]) {
+      setQuestionTranslations((prev) => ({
+        ...prev,
+        [qKey]: {
+          ...prev[qKey],
+          [questionTargetLang]: {
+            ...prev[qKey][questionTargetLang],
+            explanation: newExplanation,
+          },
+        },
+      }));
+    }
   };
 
   // Question Translation Handlers
@@ -1375,6 +1509,7 @@ export default function CreateActivityModal({
                             const isTranslatingThis = translatingQKey === qKey;
                             const translatedData = questionTranslations[qKey]?.[questionTargetLang];
                             const isTransVisible = Boolean(translatedQuestionsVisible[qKey]) && Boolean(translatedData);
+                            const isEditing = Boolean(editingQuestions[qKey]);
 
                             const displayedPrompt = isTransVisible && translatedData?.prompt ? translatedData.prompt : question.prompt;
                             const displayedExpected = isTransVisible && translatedData?.expectedAnswer ? translatedData.expectedAnswer : question.expectedAnswer;
@@ -1383,28 +1518,60 @@ export default function CreateActivityModal({
                             return (
                               <div
                                 key={question.id || qIdx}
-                                className={`rounded-xl border p-3.5 transition-all ${isTransVisible
-                                  ? 'border-[#4255FF]/30 bg-blue-50/20'
-                                  : 'border-slate-200/80 bg-slate-50/50'
-                                  }`}
+                                className={`rounded-xl border p-3.5 transition-all ${
+                                  isEditing
+                                    ? 'border-[#4255FF] bg-white ring-2 ring-[#4255FF]/15 shadow-sm'
+                                    : isTransVisible
+                                      ? 'border-[#4255FF]/30 bg-blue-50/20'
+                                      : 'border-slate-200/80 bg-slate-50/50'
+                                }`}
                               >
                                 <div className="mb-2.5 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                   <div className="flex items-start gap-2.5 flex-1">
                                     <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2E3856] text-[11px] font-bold text-white mt-0.5">
                                       {qIdx + 1}
                                     </span>
-                                    <div>
+                                    <div className="flex-1">
                                       {isTransVisible && (
                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EDF0FF] text-[#4255FF] text-[10px] font-bold border border-[#BAC4FF]/40 mb-1">
                                           <i className="ri-translate-2 text-xs" />
                                           {questionTargetLang}
                                         </span>
                                       )}
-                                      <p className="font-bold text-xs sm:text-sm text-[#2E3856] leading-snug">{displayedPrompt}</p>
+                                      {isEditing ? (
+                                        <div className="space-y-1">
+                                          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4255FF]">
+                                            Edit Question
+                                          </label>
+                                          <textarea
+                                            rows={2}
+                                            value={displayedPrompt}
+                                            onChange={(e) => handleUpdateQuestionPrompt(group.id, qIdx, e.target.value, qKey)}
+                                            placeholder="Enter question prompt..."
+                                            className="w-full rounded-lg border border-[#BAC4FF] bg-slate-50/70 px-3 py-2 text-xs sm:text-sm font-bold text-[#2E3856] outline-none focus:border-[#4255FF] focus:bg-white focus:ring-2 focus:ring-[#EDF0FF] transition-all"
+                                          />
+                                        </div>
+                                      ) : (
+                                        <p className="font-bold text-xs sm:text-sm text-[#2E3856] leading-snug">{displayedPrompt}</p>
+                                      )}
                                     </div>
                                   </div>
 
-                                  <div className="self-end sm:self-start shrink-0 ml-8 sm:ml-2">
+                                  <div className="flex items-center gap-1.5 self-end sm:self-start shrink-0 ml-8 sm:ml-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleEditQuestion(qKey)}
+                                      title={isEditing ? 'Finish editing question & answers' : 'Edit question & answers'}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                        isEditing
+                                          ? 'bg-[#23B26D] text-white border-[#23B26D] hover:bg-[#1e995d] shadow-xs'
+                                          : 'bg-white border-slate-200 text-slate-600 hover:text-[#4255FF] hover:border-[#BAC4FF]'
+                                      }`}
+                                    >
+                                      <i className={isEditing ? 'ri-check-line text-xs' : 'ri-edit-line text-xs text-[#4255FF]'} />
+                                      <span>{isEditing ? 'Done' : 'Edit'}</span>
+                                    </button>
+
                                     {isTranslatingThis ? (
                                       <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4255FF] animate-pulse">
                                         <i className="ri-loader-4-line animate-spin" /> Translating...
@@ -1418,7 +1585,7 @@ export default function CreateActivityModal({
                                             [qKey]: !prev[qKey],
                                           }))
                                         }
-                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors ${isTransVisible
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${isTransVisible
                                           ? 'bg-[#23B26D]/10 text-[#23B26D] border-[#23B26D]/30'
                                           : 'bg-white text-slate-700 border-slate-300'
                                           }`}
@@ -1430,7 +1597,7 @@ export default function CreateActivityModal({
                                       <button
                                         type="button"
                                         onClick={() => handleTranslateSingleQuestion(qKey, question, questionTargetLang)}
-                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-white border border-slate-200 text-slate-600 hover:text-[#4255FF]"
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-white border border-slate-200 text-slate-600 hover:text-[#4255FF] cursor-pointer"
                                       >
                                         <i className="ri-translate-2 text-[#4255FF]" />
                                         <span>Translate</span>
@@ -1451,7 +1618,7 @@ export default function CreateActivityModal({
                                     <input
                                       type="text"
                                       value={displayedExpected || ''}
-                                      onChange={(e) => handleSetExpectedAnswer(group.id, qIdx, e.target.value)}
+                                      onChange={(e) => handleSetExpectedAnswer(group.id, qIdx, e.target.value, qKey)}
                                       placeholder="Type expected correct answer..."
                                       className="w-full text-xs font-bold text-[#23B26D] bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 outline-none focus:border-[#23B26D] focus:bg-white transition-all"
                                     />
@@ -1494,7 +1661,9 @@ export default function CreateActivityModal({
                                   <div className="mt-2 ml-7">
                                     <div className="flex items-center justify-between mb-1">
                                       <span className="text-[10px] font-semibold text-slate-400">
-                                        Options (Click option to set as correct answer):
+                                        {isEditing
+                                          ? 'Edit answer choices below & click the letter or badge to mark the correct answer:'
+                                          : 'Options (Click option to set as correct answer):'}
                                       </span>
                                     </div>
                                     <div className="grid gap-2 sm:grid-cols-2">
@@ -1503,6 +1672,55 @@ export default function CreateActivityModal({
                                           (t) => t.id.toLowerCase() === opt.id.toLowerCase()
                                         );
                                         const optText = isTransVisible && translatedOpt?.text ? translatedOpt.text : opt.text;
+
+                                        if (isEditing) {
+                                          return (
+                                            <div
+                                              key={opt.id}
+                                              className={`flex items-center gap-2 p-2 rounded-lg border text-xs transition-all ${
+                                                opt.correct
+                                                  ? 'border-[#23B26D] bg-[#23B26D]/10 ring-2 ring-[#23B26D]/25 shadow-sm'
+                                                  : 'border-slate-200 bg-white'
+                                              }`}
+                                            >
+                                              <button
+                                                type="button"
+                                                onClick={() => handleSetOptionCorrect(group.id, qIdx, opt.id)}
+                                                title="Click to set as the correct answer"
+                                                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                                                  opt.correct
+                                                    ? 'bg-[#23B26D] text-white'
+                                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                                }`}
+                                              >
+                                                {opt.id}
+                                              </button>
+                                              <input
+                                                type="text"
+                                                value={optText}
+                                                onChange={(e) =>
+                                                  handleUpdateOptionText(group.id, qIdx, opt.id, e.target.value, qKey)
+                                                }
+                                                placeholder={`Option ${opt.id} text...`}
+                                                className="flex-1 min-w-0 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none focus:border-[#4255FF] focus:ring-1 focus:ring-[#4255FF]"
+                                              />
+                                              <button
+                                                type="button"
+                                                onClick={() => handleSetOptionCorrect(group.id, qIdx, opt.id)}
+                                                className={`text-[10px] font-bold px-2 py-1 rounded flex items-center gap-0.5 shrink-0 transition-colors cursor-pointer ${
+                                                  opt.correct
+                                                    ? 'text-[#23B26D] bg-[#23B26D]/15'
+                                                    : 'text-slate-400 bg-slate-100 hover:text-slate-600'
+                                                }`}
+                                                title="Set as correct answer"
+                                              >
+                                                <i className="ri-check-line text-xs" />
+                                                <span>{opt.correct ? 'Correct' : 'Set'}</span>
+                                              </button>
+                                            </div>
+                                          );
+                                        }
+
                                         return (
                                           <button
                                             key={opt.id}
@@ -1547,8 +1765,34 @@ export default function CreateActivityModal({
                                       <tbody>
                                         {question.pairs.map((pair, pIdx) => (
                                           <tr key={pair.id || pIdx} className="border-b border-slate-100 last:border-0">
-                                            <td className="p-2 font-semibold text-[#2E3856]">{pair.item}</td>
-                                            <td className="p-2 text-[#23B26D] font-bold">→ {pair.match}</td>
+                                            <td className="p-2 font-semibold text-[#2E3856]">
+                                              {isEditing ? (
+                                                <input
+                                                  type="text"
+                                                  value={pair.item}
+                                                  onChange={(e) =>
+                                                    handleUpdateMatchingPair(group.id, qIdx, pIdx, 'item', e.target.value)
+                                                  }
+                                                  className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-xs font-semibold text-[#2E3856] outline-none focus:border-[#4255FF] focus:bg-white"
+                                                />
+                                              ) : (
+                                                pair.item
+                                              )}
+                                            </td>
+                                            <td className="p-2 text-[#23B26D] font-bold">
+                                              {isEditing ? (
+                                                <input
+                                                  type="text"
+                                                  value={pair.match}
+                                                  onChange={(e) =>
+                                                    handleUpdateMatchingPair(group.id, qIdx, pIdx, 'match', e.target.value)
+                                                  }
+                                                  className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-xs font-bold text-[#23B26D] outline-none focus:border-[#23B26D] focus:bg-white"
+                                                />
+                                              ) : (
+                                                `→ ${pair.match}`
+                                              )}
+                                            </td>
                                           </tr>
                                         ))}
                                       </tbody>
@@ -1556,12 +1800,24 @@ export default function CreateActivityModal({
                                   </div>
                                 )}
 
-                                {displayedExplanation && (
+                                {(displayedExplanation || isEditing) && (
                                   <div className="mt-2.5 ml-7 rounded-lg border border-[#EDF0FF] bg-[#EDF0FF]/50 p-2 text-xs text-slate-600 flex items-start gap-1.5">
                                     <i className="ri-lightbulb-line text-sm text-[#4255FF] shrink-0 mt-0.5" />
-                                    <div>
+                                    <div className="flex-1">
                                       <span className="font-bold text-[#4255FF]">Explanation: </span>
-                                      {displayedExplanation}
+                                      {isEditing ? (
+                                        <input
+                                          type="text"
+                                          value={displayedExplanation || ''}
+                                          onChange={(e) =>
+                                            handleUpdateExplanation(group.id, qIdx, e.target.value, qKey)
+                                          }
+                                          placeholder="Optional explanation for students..."
+                                          className="mt-1 w-full rounded border border-[#BAC4FF] bg-white px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-[#4255FF]"
+                                        />
+                                      ) : (
+                                        displayedExplanation
+                                      )}
                                     </div>
                                   </div>
                                 )}
