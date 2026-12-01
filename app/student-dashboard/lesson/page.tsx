@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import BadgeToast from '@/components/BadgeToast';
+import LessonContentRenderer from '@/components/LessonContentRenderer';
 
 interface LessonDetail {
   id: number;
@@ -365,11 +366,10 @@ function LessonReaderContent() {
               <button
                 type="button"
                 onClick={() => setSidebarOpen(!sidebarOpen)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                  sidebarOpen
-                    ? 'border-[#4255FF] bg-[#EDF0FF] text-[#4255FF]'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${sidebarOpen
+                  ? 'border-[#4255FF] bg-[#EDF0FF] text-[#4255FF]'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
                 title="View All Class Lessons"
               >
                 <Icon name="list" className="h-4 w-4" />
@@ -403,35 +403,7 @@ function LessonReaderContent() {
             </div>
           </div>
 
-          {/* 1. PDF VIEWER */}
-          {isPdf && lesson.fileUrl && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
-                  <Icon name="book" className="h-4 w-4 text-rose-500" />
-                  Embedded PDF Document
-                </span>
-                <a
-                  href={lesson.fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#4255FF] hover:underline"
-                >
-                  <span>Open Fullscreen</span>
-                  <Icon name="external" className="h-3.5 w-3.5" />
-                </a>
-              </div>
-              <div className="w-full h-[720px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 shadow-inner">
-                <iframe
-                  src={`${lesson.fileUrl}#toolbar=1&navpanes=0`}
-                  className="w-full h-full border-0"
-                  title={lesson.title}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* 2. VIDEO PLAYER */}
+          {/* 1. VIDEO PLAYER */}
           {isVideo && lesson.fileUrl && (
             <div className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -453,7 +425,7 @@ function LessonReaderContent() {
             </div>
           )}
 
-          {/* 3. AUDIO PLAYER */}
+          {/* 2. AUDIO PLAYER */}
           {isAudio && lesson.fileUrl && (
             <div className="rounded-3xl border border-indigo-100 bg-[#EDF0FF]/40 p-6 sm:p-8 shadow-xs space-y-4">
               <div className="flex items-center gap-3">
@@ -473,7 +445,7 @@ function LessonReaderContent() {
             </div>
           )}
 
-          {/* 4. IMAGE VIEWER */}
+          {/* 3. IMAGE VIEWER */}
           {isImage && lesson.fileUrl && (
             <div className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs space-y-4">
               <div className="w-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 p-4 text-center">
@@ -486,8 +458,123 @@ function LessonReaderContent() {
             </div>
           )}
 
-          {/* 5. SLIDES / PRESENTATION BANNER */}
-          {isSlides && (
+          {/* 4. READING PASSAGE / CONVERTED LESSON TEXT / TEACHER NOTES */}
+          {lesson.notes && (
+            <div
+              className="relative overflow-hidden rounded-3xl border border-indigo-200/90 shadow-xl p-4 sm:p-8 space-y-6 bg-cover bg-center min-h-[500px]"
+              style={{
+                backgroundImage: `url('${lesson.bgImage || '/images/lesson_upload_bg.jpg'}')`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+              }}
+            >
+              {/* Subtle natural contrast gradient */}
+              <div className="absolute inset-0 bg-gradient-to-b from-sky-950/15 via-transparent to-emerald-950/20 pointer-events-none" />
+
+              {/* Reading Tool Header with 50% White Transparency */}
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-white/50 bg-white/50 backdrop-blur-md p-4 rounded-2xl shadow-md">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/80 text-[#4255FF] shadow-2xs">
+                    <Icon name="book" className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-heading text-base font-bold text-[#1E293B]">
+                      Reading Material & Study Text
+                    </h3>
+                    <p className="text-[11px] text-slate-700 font-medium">
+                      {lesson.pagesOrDuration} • Interactive reader with customizable typography
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {/* Font Size Selector */}
+                  <div className="flex items-center rounded-xl bg-white/60 backdrop-blur-xs p-1 text-xs font-bold text-slate-800 border border-white/50 shadow-2xs">
+                    <span className="px-2 text-slate-600 text-[10px] font-semibold">Font:</span>
+                    <button
+                      type="button"
+                      onClick={() => setFontSize('sm')}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${fontSize === 'sm' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
+                        }`}
+                    >
+                      A-
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFontSize('base')}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${fontSize === 'base' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
+                        }`}
+                    >
+                      A
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFontSize('lg')}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${fontSize === 'lg' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
+                        }`}
+                    >
+                      A+
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFontSize('xl')}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${fontSize === 'xl' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
+                        }`}
+                    >
+                      A++
+                    </button>
+                  </div>
+
+                  {/* Copy Button */}
+                  <button
+                    type="button"
+                    onClick={handleCopyText}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/60 bg-white/70 px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-white hover:text-[#4255FF] transition cursor-pointer shadow-2xs"
+                    title="Copy text"
+                  >
+                    <Icon name="copy" className="h-3.5 w-3.5" />
+                    <span>{copied ? 'Copied!' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Text Body: crisp structured reading card on landscape background */}
+              <div className="relative z-10 rounded-2xl border border-white/80 bg-white/95 backdrop-blur-md p-6 sm:p-10 shadow-lg">
+                <LessonContentRenderer content={lesson.notes} fontSizeClass={fontSizeClass} />
+              </div>
+            </div>
+          )}
+
+          {/* 5. EMBEDDED PDF VIEWER (when original file URL is also available) */}
+          {isPdf && lesson.fileUrl && (
+            <div className="rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
+                  <Icon name="book" className="h-4 w-4 text-rose-500" />
+                  Original PDF Document
+                </span>
+                <a
+                  href={lesson.fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#4255FF] hover:underline"
+                >
+                  <span>Open Fullscreen</span>
+                  <Icon name="external" className="h-3.5 w-3.5" />
+                </a>
+              </div>
+              <div className="w-full h-[720px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 shadow-inner">
+                <iframe
+                  src={`${lesson.fileUrl}#toolbar=1&navpanes=0`}
+                  className="w-full h-full border-0"
+                  title={lesson.title}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* 6. SLIDES / PRESENTATION BANNER (when downloadable file URL is available) */}
+          {isSlides && lesson.fileUrl && (
             <div className="rounded-3xl border border-amber-200 bg-amber-50/70 p-6 sm:p-8 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
               <div className="flex items-center gap-4">
                 <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white font-extrabold shadow-md text-sm">
@@ -511,117 +598,33 @@ function LessonReaderContent() {
             </div>
           )}
 
-          {/* 6. READING PASSAGE / ARTICLE / TEACHER NOTES */}
-          {lesson.notes && (
-            <div
-              className="relative overflow-hidden rounded-3xl border border-indigo-200/90 shadow-xl p-4 sm:p-8 space-y-6 bg-cover bg-center min-h-[500px]"
-              style={{
-                backgroundImage: `url('${lesson.bgImage || '/images/lesson_upload_bg.jpg'}')`,
-                backgroundSize: 'cover',
-                backgroundPosition: 'center',
-              }}
-            >
-              {/* Subtle natural contrast gradient */}
-              <div className="absolute inset-0 bg-gradient-to-b from-sky-950/15 via-transparent to-emerald-950/20 pointer-events-none" />
-
-              {/* Reading Tool Header with 50% White Transparency */}
-              <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-white/50 bg-white/50 backdrop-blur-md p-4 rounded-2xl shadow-md">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/80 text-[#4255FF] shadow-2xs">
-                    <Icon name="book" className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-heading text-base font-bold text-[#1E293B]">
-                      Reading Material & Study Text
-                    </h3>
-                    <p className="text-[11px] text-slate-700 font-medium">Interactive reader with customizable typography</p>
-                  </div>
+          {/* Fallback if no readable text & no renderable media file */}
+          {!lesson.notes &&
+            !(lesson.fileUrl && (isPdf || isVideo || isAudio || isImage || isSlides)) && (
+              <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-xs space-y-4">
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-[#EDF0FF] text-[#4255FF]">
+                  <Icon name="book" className="h-8 w-8" />
                 </div>
-
-                <div className="flex items-center gap-2">
-                  {/* Font Size Selector */}
-                  <div className="flex items-center rounded-xl bg-white/60 backdrop-blur-xs p-1 text-xs font-bold text-slate-800 border border-white/50 shadow-2xs">
-                    <span className="px-2 text-slate-600 text-[10px] font-semibold">Font:</span>
-                    <button
-                      type="button"
-                      onClick={() => setFontSize('sm')}
-                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${
-                        fontSize === 'sm' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
-                      }`}
-                    >
-                      A-
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFontSize('base')}
-                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${
-                        fontSize === 'base' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
-                      }`}
-                    >
-                      A
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFontSize('lg')}
-                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${
-                        fontSize === 'lg' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
-                      }`}
-                    >
-                      A+
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFontSize('xl')}
-                      className={`px-2 py-1 rounded-lg transition cursor-pointer ${
-                        fontSize === 'xl' ? 'bg-white text-[#4255FF] shadow-xs font-extrabold' : 'hover:text-slate-950'
-                      }`}
-                    >
-                      A++
-                    </button>
-                  </div>
-
-                  {/* Copy Button */}
+                <h3 className="font-heading text-lg font-bold text-[#2E3856]">{lesson.title}</h3>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  File: {lesson.fileName} • {lesson.pagesOrDuration}
+                </p>
+                {lesson.fileUrl ? (
                   <button
                     type="button"
-                    onClick={handleCopyText}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/60 bg-white/70 px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-white hover:text-[#4255FF] transition cursor-pointer shadow-2xs"
-                    title="Copy text"
+                    onClick={handleDownload}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-[#4255FF] px-6 py-3 text-xs sm:text-sm font-bold text-white shadow-md hover:bg-[#3444D9] transition cursor-pointer"
                   >
-                    <Icon name="copy" className="h-3.5 w-3.5" />
-                    <span>{copied ? 'Copied!' : 'Copy'}</span>
+                    <Icon name="download" className="h-4 w-4" />
+                    Download Attached File
                   </button>
-                </div>
+                ) : (
+                  <p className="text-sm font-semibold text-amber-700 max-w-md mx-auto">
+                    This lesson has no readable text yet because it was uploaded before automatic text conversion was enabled. Please ask your teacher to re-upload the lesson.
+                  </p>
+                )}
               </div>
-
-              {/* Text Body: 50% White Transparency parchment floating card on landscape background */}
-              <div
-                className={`relative z-10 rounded-2xl border border-white/50 bg-white/50 backdrop-blur-md p-6 sm:p-10 shadow-lg text-[#0F172A] font-medium whitespace-pre-wrap font-sans selection:bg-[#BAC4FF] leading-relaxed ${fontSizeClass}`}
-              >
-                {lesson.notes}
-              </div>
-            </div>
-          )}
-
-          {/* Fallback if no media & no text */}
-          {!isPdf && !isVideo && !isAudio && !isImage && !isSlides && !lesson.notes && (
-            <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-xs space-y-4">
-              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-[#EDF0FF] text-[#4255FF]">
-                <Icon name="book" className="h-8 w-8" />
-              </div>
-              <h3 className="font-heading text-lg font-bold text-[#2E3856]">{lesson.title}</h3>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                File: {lesson.fileName} • {lesson.pagesOrDuration}
-              </p>
-              <button
-                type="button"
-                onClick={handleDownload}
-                className="inline-flex items-center gap-2 rounded-2xl bg-[#4255FF] px-6 py-3 text-xs sm:text-sm font-bold text-white shadow-md hover:bg-[#3444D9] transition cursor-pointer"
-              >
-                <Icon name="download" className="h-4 w-4" />
-                Download Attached File
-              </button>
-            </div>
-          )}
+            )}
 
           {/* Bottom Navigation: Previous / Next Lesson */}
           <div className="flex items-center justify-between gap-4 rounded-3xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xs">
@@ -689,11 +692,10 @@ function LessonReaderContent() {
                           router.push(`/student-dashboard/lesson?id=${item.id}&classId=${lesson.classId}`);
                         }
                       }}
-                      className={`w-full text-left rounded-2xl p-3 text-xs transition cursor-pointer border flex items-start gap-3 ${
-                        isActive
-                          ? 'border-[#4255FF] bg-[#EDF0FF] text-[#2E3856] font-bold shadow-2xs'
-                          : 'border-slate-100 bg-white hover:bg-slate-50 text-slate-700'
-                      }`}
+                      className={`w-full text-left rounded-2xl p-3 text-xs transition cursor-pointer border flex items-start gap-3 ${isActive
+                        ? 'border-[#4255FF] bg-[#EDF0FF] text-[#2E3856] font-bold shadow-2xs'
+                        : 'border-slate-100 bg-white hover:bg-slate-50 text-slate-700'
+                        }`}
                     >
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-bold text-slate-600">
                         {idx + 1}

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { extractReadableLessonText } from '@/lib/documentParser';
 import fs from 'fs';
 import path from 'path';
 
@@ -9,7 +10,7 @@ export const dynamic = 'force-dynamic';
 function formatSectionDisplayName(name: string, section: string): string {
   const cleanName = (name || '').trim();
   const cleanSec = (section || '').trim();
-  
+
   if (!cleanSec) return cleanName || 'General Section';
   if (cleanName.toLowerCase().includes(cleanSec.toLowerCase())) return cleanName;
   if (!cleanName) return cleanSec;
@@ -137,7 +138,7 @@ export async function GET(request: Request) {
                 return acc + (Array.isArray(g.questions) ? g.questions.length : 1);
               }, 0);
             }
-          } catch {}
+          } catch { }
         }
 
         const currentSection = sections.find((s) => s.id === act.class_id);
@@ -344,25 +345,60 @@ export async function POST(request: Request) {
       let fileType = String(body?.fileType ?? 'pdf').toLowerCase();
       let fileUrl = String(body?.fileUrl ?? '');
       let pagesOrDuration = String(body?.pagesOrDuration ?? '10 pages').trim();
-      const notes = String(body?.notes ?? body?.content ?? '').trim();
+      // Lesson reading text = teacher notes + readable text converted from the uploaded file
+      // (or manual content). Postgres TEXT cannot hold NUL bytes, so strip them.
+      const teacherNotes = String(body?.notes ?? '').replace(/\u0000/g, '').trim();
+      let readableContent = String(body?.content ?? '').replace(/\u0000/g, '').trim();
+
+      // Server-side fallback: if a file was uploaded without pre-extracted readable text,
+      // convert the uploaded PDF / PPTX / DOCX / TXT into readable lesson text here.
+      if (!readableContent && uploadedFile && typeof uploadedFile !== 'string' && uploadedFile.size > 0) {
+        try {
+          readableContent = (await extractReadableLessonText(uploadedFile)).replace(/\u0000/g, '').trim();
+        } catch (extractErr) {
+          console.warn('Server-side lesson text extraction skipped:', extractErr);
+        }
+      }
+
+      const notes = !readableContent
+        ? teacherNotes
+        : !teacherNotes || teacherNotes === readableContent
+          ? readableContent
+          : `${teacherNotes}\n\n${readableContent}`;
+
+      if (notes && (!pagesOrDuration || pagesOrDuration === '10 pages')) {
+        const words = notes.split(/\s+/).filter(Boolean).length;
+        if (words > 0) {
+          pagesOrDuration = `${words} words • ~${Math.max(1, Math.ceil(words / 180))} min read`;
+        }
+      }
+
       let bgImage = String(body?.bgImage ?? body?.bg_image ?? '/images/lesson_upload_bg.jpg').trim();
+      if (!bgImage || bgImage.startsWith('blob:')) {
+        bgImage = '/images/lesson_upload_bg.jpg';
+      }
       const isVisible = body?.isVisible !== undefined ? (body.isVisible ? 1 : 0) : 1;
 
       // Check if custom bg file was uploaded
       const bgFile = body?.bgFile as File | null;
       if (bgFile && typeof bgFile !== 'string' && bgFile.size > 0) {
+        let bgBuffer: Buffer | null = null;
         try {
-          const bgBytes = await bgFile.arrayBuffer();
+          bgBuffer = Buffer.from(await bgFile.arrayBuffer());
           const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'lesson_bg');
           await fs.promises.mkdir(uploadDir, { recursive: true });
 
           const cleanBgName = bgFile.name.replace(/[^a-zA-Z0-9.-]/g, '_');
           const safeBgName = `bg-${Date.now()}-${cleanBgName}`;
           const bgFilePath = path.join(uploadDir, safeBgName);
-          await fs.promises.writeFile(bgFilePath, Buffer.from(bgBytes));
+          await fs.promises.writeFile(bgFilePath, bgBuffer);
           bgImage = `/uploads/lesson_bg/${safeBgName}`;
         } catch (bgErr) {
-          console.error('Failed to save uploaded background image:', bgErr);
+          console.error('Failed to save uploaded background image to disk:', bgErr);
+          if (bgBuffer && bgBuffer.length <= 2 * 1024 * 1024) {
+            const mime = bgFile.type || 'image/jpeg';
+            bgImage = `data:${mime};base64,${bgBuffer.toString('base64')}`;
+          }
         }
       }
 

@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useMemo, useState, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import CreateActivityModal from '@/app/components/CreateActivityModal';
+import LessonContentRenderer from '@/components/LessonContentRenderer';
 
 type SectionItem = {
   id: number;
@@ -286,14 +287,53 @@ function LibraryContent() {
   const [customBgPreview, setCustomBgPreview] = useState<string | null>(null);
   const [lessonIsVisible, setLessonIsVisible] = useState(true);
   const [selectedLessonFile, setSelectedLessonFile] = useState<File | null>(null);
+  const [extractedLessonText, setExtractedLessonText] = useState('');
+  const [isExtractingText, setIsExtractingText] = useState(false);
+  const [extractionStatus, setExtractionStatus] = useState<'idle' | 'done' | 'empty'>('idle');
+  const extractionTokenRef = useRef(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isSubmittingLesson, setIsSubmittingLesson] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const customBgInputRef = useRef<HTMLInputElement | null>(null);
 
+  const resetExtractedText = () => {
+    extractionTokenRef.current += 1;
+    setExtractedLessonText('');
+    setIsExtractingText(false);
+    setExtractionStatus('idle');
+  };
+
+  // Convert the uploaded file into readable text for the student lesson reader
+  const runTextExtraction = async (file: File) => {
+    const token = ++extractionTokenRef.current;
+    setExtractedLessonText('');
+    setExtractionStatus('idle');
+    setIsExtractingText(true);
+    try {
+      const { extractReadableLessonText } = await import('@/lib/documentParser');
+      const text = await extractReadableLessonText(file);
+      if (token !== extractionTokenRef.current) return;
+      setExtractedLessonText(text);
+      setExtractionStatus(text ? 'done' : 'empty');
+      if (text) {
+        const words = text.split(/\s+/).filter(Boolean).length;
+        if (words > 0) {
+          const mins = Math.max(1, Math.ceil(words / 180));
+          setLessonPagesOrDuration(`${words} words • ~${mins} min read`);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to extract lesson text:', err);
+      if (token === extractionTokenRef.current) setExtractionStatus('empty');
+    } finally {
+      if (token === extractionTokenRef.current) setIsExtractingText(false);
+    }
+  };
+
   const handleFileSelection = (file: File) => {
     setSelectedLessonFile(file);
     setLessonFileName(file.name);
+    void runTextExtraction(file);
 
     // Auto-detect file type
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
@@ -346,6 +386,7 @@ function LibraryContent() {
     setLessonSourceMode('file');
     setLessonManualContent('');
     setSelectedLessonFile(null);
+    resetExtractedText();
     setLessonTitle('');
     setLessonFileName('');
     setLessonFileType('pdf');
@@ -494,6 +535,11 @@ function LibraryContent() {
       return;
     }
 
+    if (lessonSourceMode === 'file' && isExtractingText) {
+      alert('Please wait while the lesson file is being converted into readable text.');
+      return;
+    }
+
     setIsSubmittingLesson(true);
     try {
       let res: Response;
@@ -506,7 +552,10 @@ function LibraryContent() {
         formData.append('fileType', lessonSourceMode === 'manual' ? 'doc' : lessonFileType);
         formData.append('pagesOrDuration', lessonPagesOrDuration.trim() || (selectedLessonFile ? `${Math.round(selectedLessonFile.size / 1024)} KB` : '10 pages'));
         formData.append('notes', lessonNotes.trim());
-        formData.append('content', lessonManualContent.trim());
+        formData.append(
+          'content',
+          lessonSourceMode === 'file' ? extractedLessonText.trim() : lessonManualContent.trim()
+        );
         formData.append('bgImage', lessonBgImage);
         formData.append('isVisible', lessonIsVisible ? 'true' : 'false');
         if (selectedLessonFile) {
@@ -551,6 +600,7 @@ function LibraryContent() {
         setLessons((prev) => [data.lesson, ...prev]);
         setShowUploadLessonModal(false);
         setSelectedLessonFile(null);
+        resetExtractedText();
         setLessonManualContent('');
         setLessonTitle('');
         setLessonFileName('');
@@ -914,6 +964,7 @@ function LibraryContent() {
                           onClick={() => {
                             setSelectedLessonFile(null);
                             setLessonFileName('');
+                            resetExtractedText();
                           }}
                           className="rounded-lg border border-slate-200 bg-white p-1.5 text-xs font-bold text-rose-500 hover:bg-rose-50 cursor-pointer"
                           title="Remove file"
@@ -960,6 +1011,51 @@ function LibraryContent() {
                       <p className="text-xs text-slate-500 mt-1 font-medium max-w-sm">
                         PDF, PowerPoint slides, Word documents, text notes, or video files (up to 50MB)
                       </p>
+                    </div>
+                  )}
+
+                  {/* Readable text preview generated from the uploaded file */}
+                  {selectedLessonFile && (
+                    <div className="mt-3">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-bold uppercase text-slate-600">
+                          Readable Lesson Text (shown to students)
+                        </label>
+                        {extractedLessonText.trim() && (
+                          <span className="text-[11px] font-semibold text-slate-400">
+                            {extractedLessonText.trim().split(/\s+/).length} words
+                          </span>
+                        )}
+                      </div>
+                      {isExtractingText ? (
+                        <div className="rounded-2xl border border-indigo-100 bg-[#EDF0FF]/60 p-3.5 text-xs font-semibold text-[#4255FF] animate-pulse">
+                          Converting file into readable text...
+                        </div>
+                      ) : extractionStatus === 'empty' ? (
+                        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs font-medium text-amber-800">
+                          No readable text could be extracted from this file (e.g. video, image, or scanned PDF).
+                          Students will still see the attached file. You can type the reading text below if needed.
+                          <textarea
+                            rows={4}
+                            value={extractedLessonText}
+                            onChange={(e) => setExtractedLessonText(e.target.value)}
+                            placeholder="Optional: type the reading text for students..."
+                            className="mt-2 w-full rounded-xl border border-amber-200 bg-white p-3 text-xs sm:text-sm leading-relaxed text-slate-800 focus:border-[#4255FF] focus:outline-none resize-y"
+                          />
+                        </div>
+                      ) : extractionStatus === 'done' ? (
+                        <>
+                          <textarea
+                            rows={7}
+                            value={extractedLessonText}
+                            onChange={(e) => setExtractedLessonText(e.target.value)}
+                            className="w-full rounded-2xl border border-slate-300 p-3.5 text-xs sm:text-sm leading-relaxed focus:border-[#4255FF] focus:outline-none resize-y min-h-[140px] bg-slate-50/50"
+                          />
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Review and edit the converted text before uploading. Clear it to show only the file.
+                          </p>
+                        </>
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -1264,7 +1360,7 @@ function LibraryContent() {
                 )}
 
                 {/* 5. SLIDES / PRESENTATION BANNER */}
-                {isSlides && (
+                {isSlides && previewLesson.fileUrl && (
                   <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white font-extrabold shadow-md shadow-amber-500/20 text-xs">
@@ -1310,14 +1406,15 @@ function LibraryContent() {
                         {previewLesson.pagesOrDuration}
                       </span>
                     </div>
-                    <div className="relative z-10 rounded-2xl border border-white/50 bg-white/50 backdrop-blur-md p-6 sm:p-8 text-sm leading-relaxed text-[#0F172A] font-medium whitespace-pre-wrap max-h-[480px] overflow-y-auto font-sans shadow-lg selection:bg-[#BAC4FF]">
-                      {previewLesson.notes}
+                    <div className="relative z-10 rounded-2xl border border-white/80 bg-white/95 backdrop-blur-md p-6 sm:p-8 max-h-[480px] overflow-y-auto shadow-lg">
+                      <LessonContentRenderer content={previewLesson.notes} fontSizeClass="text-sm leading-relaxed" />
                     </div>
                   </div>
                 )}
 
                 {/* Fallback overview when no file URL and no notes */}
-                {!isPdf && !isVideo && !isAudio && !isImage && !previewLesson.notes && (
+                {!previewLesson.notes &&
+                  !(previewLesson.fileUrl && (isPdf || isVideo || isAudio || isImage || isSlides)) && (
                   <div className="rounded-2xl border border-slate-200 p-8 text-center bg-white space-y-3">
                     <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EDF0FF] text-[#4255FF]">
                       <Icon type="book" className="h-7 w-7" />
@@ -1328,14 +1425,20 @@ function LibraryContent() {
                     <p className="text-xs text-slate-500 max-w-sm mx-auto">
                       {previewLesson.pagesOrDuration} • File: {previewLesson.fileName}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadLesson(previewLesson)}
-                      className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-[#4255FF] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#3444D9] cursor-pointer"
-                    >
-                      <Icon type="download" className="h-4 w-4" />
-                      Download Material
-                    </button>
+                    {previewLesson.fileUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadLesson(previewLesson)}
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-[#4255FF] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#3444D9] cursor-pointer"
+                      >
+                        <Icon type="download" className="h-4 w-4" />
+                        Download Material
+                      </button>
+                    ) : (
+                      <p className="text-xs font-semibold text-amber-700 max-w-md mx-auto">
+                        This lesson was uploaded before readable-text conversion was enabled and has no stored text. Please re-upload the file to convert it into readable text.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
