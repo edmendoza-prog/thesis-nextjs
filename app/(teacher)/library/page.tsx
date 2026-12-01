@@ -361,6 +361,7 @@ function LibraryContent() {
       const cleanName = file.name
         .replace(/\.[^/.]+$/, '')
         .replace(/[_-]/g, ' ')
+        .replace(/([^\s(])\((\d+)\)$/, '$1 ($2)')
         .trim();
       if (cleanName) {
         setLessonTitle(cleanName.charAt(0).toUpperCase() + cleanName.slice(1));
@@ -410,35 +411,6 @@ function LibraryContent() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
-  };
-
-  const handleDownloadLesson = (lesson: LessonItem) => {
-    if (lesson.fileUrl) {
-      const a = document.createElement('a');
-      a.href = lesson.fileUrl;
-      a.download = lesson.fileName || `${lesson.title}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      showToast(`Downloading ${lesson.fileName || 'lesson material'}...`);
-      return;
-    }
-
-    if (lesson.notes) {
-      const blob = new Blob([lesson.notes], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${lesson.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'lesson-material'}.txt`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Downloading lesson text notes...');
-      return;
-    }
-
-    showToast('No downloadable file attached.');
   };
 
   const fetchLibraryData = async () => {
@@ -1267,15 +1239,6 @@ function LibraryContent() {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleDownloadLesson(previewLesson)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-[#4255FF] transition cursor-pointer"
-                    title="Download Material"
-                  >
-                    <Icon type="download" className="h-3.5 w-3.5 text-[#4255FF]" />
-                    <span className="hidden sm:inline">Download</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setPreviewLesson(null)}
                     className="flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
                   >
@@ -1361,26 +1324,16 @@ function LibraryContent() {
 
                 {/* 5. SLIDES / PRESENTATION BANNER */}
                 {isSlides && previewLesson.fileUrl && (
-                  <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3.5">
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white font-extrabold shadow-md shadow-amber-500/20 text-xs">
-                        SLIDES
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-bold text-amber-950">{previewLesson.fileName}</h4>
-                        <p className="text-xs text-amber-800">
-                          {previewLesson.pagesOrDuration} • Presentation slides for this section
-                        </p>
-                      </div>
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 flex items-center gap-3.5">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white font-extrabold shadow-md shadow-amber-500/20 text-xs">
+                      SLIDES
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadLesson(previewLesson)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700 transition cursor-pointer"
-                    >
-                      <Icon type="download" className="h-3.5 w-3.5" />
-                      <span>Download Slides</span>
-                    </button>
+                    <div>
+                      <h4 className="text-sm font-bold text-amber-950">{previewLesson.fileName}</h4>
+                      <p className="text-xs text-amber-800">
+                        {previewLesson.pagesOrDuration} • Presentation slides for this section
+                      </p>
+                    </div>
                   </div>
                 )}
 
@@ -1425,20 +1378,9 @@ function LibraryContent() {
                     <p className="text-xs text-slate-500 max-w-sm mx-auto">
                       {previewLesson.pagesOrDuration} • File: {previewLesson.fileName}
                     </p>
-                    {previewLesson.fileUrl ? (
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadLesson(previewLesson)}
-                        className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-[#4255FF] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#3444D9] cursor-pointer"
-                      >
-                        <Icon type="download" className="h-4 w-4" />
-                        Download Material
-                      </button>
-                    ) : (
-                      <p className="text-xs font-semibold text-amber-700 max-w-md mx-auto">
-                        This lesson was uploaded before readable-text conversion was enabled and has no stored text. Please re-upload the file to convert it into readable text.
-                      </p>
-                    )}
+                    <p className="text-xs font-semibold text-amber-700 max-w-md mx-auto">
+                      This lesson was uploaded before readable-text conversion was enabled and has no stored text. Please re-upload the file to convert it into readable text.
+                    </p>
                   </div>
                 )}
               </div>
@@ -1728,29 +1670,12 @@ function LibraryContent() {
                   {sectionLessons.map((l) => (
                     <div
                       key={l.id}
-                      className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between transition hover:bg-slate-50"
+                      className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between transition hover:bg-slate-50"
                     >
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <div className="pt-0.5 shrink-0">
-                          <FileTypeBadge type={l.fileType} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <h4 className="font-heading text-sm font-bold text-[#2E3856] truncate">
-                            {l.title}
-                          </h4>
-                          <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 flex-wrap">
-                            <span className="font-medium">{l.pagesOrDuration}</span>
-                            <span>•</span>
-                            <span>Uploaded {l.uploadDate}</span>
-                            <span>•</span>
-                            <span className="text-[#4255FF] font-semibold">{l.readCount} student(s) read</span>
-                          </div>
-                          {l.notes && (
-                            <p className="mt-1 text-xs text-slate-600 italic truncate max-w-md">
-                              Notes: &quot;{l.notes}&quot;
-                            </p>
-                          )}
-                        </div>
+                      <div className="min-w-0 flex-1">
+                        <h4 className="font-heading text-sm font-bold text-[#2E3856] truncate">
+                          {l.title.replace(/([^\s(])\((\d+)\)$/, '$1 ($2)')}
+                        </h4>
                       </div>
 
                       <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center flex-wrap">
@@ -1763,17 +1688,6 @@ function LibraryContent() {
                         >
                           <Icon type="book" className="h-3.5 w-3.5" />
                           <span>Read</span>
-                        </button>
-
-                        {/* Download Lesson File */}
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadLesson(l)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-[#4255FF] transition cursor-pointer"
-                          title={`Download ${l.fileName || 'Material'}`}
-                        >
-                          <Icon type="download" className="h-3.5 w-3.5 text-[#4255FF]" />
-                          <span>Download</span>
                         </button>
 
                         {/* Visible / Hidden Toggle */}

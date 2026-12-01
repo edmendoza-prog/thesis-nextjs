@@ -320,40 +320,6 @@ const navigation = [
   { label: "Classes", icon: "book" as IconName },
 ];
 
-function FileTypeBadge({ type }: { type: string }) {
-  const t = (type || "").toLowerCase();
-  if (t === "pdf") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 border border-rose-200/80">
-        <Icon name="file-pdf" className="h-3.5 w-3.5 text-rose-600" />
-        PDF
-      </span>
-    );
-  }
-  if (t === "slides") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 border border-amber-200/80">
-        <Icon name="file-slides" className="h-3.5 w-3.5 text-amber-600" />
-        Slides
-      </span>
-    );
-  }
-  if (t === "video") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-lg bg-purple-50 px-2.5 py-1 text-xs font-bold text-purple-700 border border-purple-200/80">
-        <Icon name="file-video" className="h-3.5 w-3.5 text-purple-600" />
-        Video
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 border border-blue-200/80">
-      <Icon name="file-doc" className="h-3.5 w-3.5 text-blue-600" />
-      Document
-    </span>
-  );
-}
-
 function HomeworkStatusBadge({
   status,
   score,
@@ -1001,41 +967,12 @@ function StudentDashboardContent() {
                   {selectedClass.lessons.map((lesson) => (
                     <div
                       key={lesson.id}
-                      className="flex flex-col gap-4 p-5 transition hover:bg-slate-50/80 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-3 px-5 py-4 transition hover:bg-slate-50/80 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="flex items-start gap-4 min-w-0 flex-1">
-                        <div className="pt-0.5 shrink-0">
-                          <FileTypeBadge type={lesson.fileType} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="font-heading text-base font-bold text-[#2E3856] truncate">
-                              {lesson.title}
-                            </h3>
-                            {lesson.isRead ? (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 border border-emerald-200">
-                                <Icon name="check" className="h-3 w-3" /> Read
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center rounded-md bg-[#EDF0FF] px-2 py-0.5 text-[11px] font-bold text-[#4255FF] border border-[#BAC4FF]">
-                                New
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-1 flex items-center gap-3 text-xs text-slate-500 flex-wrap">
-                            <span className="font-medium text-slate-600">{lesson.pagesOrDuration}</span>
-                            <span>•</span>
-                            <span>Uploaded {lesson.uploadDate}</span>
-                            {lesson.notes && (
-                              <>
-                                <span>•</span>
-                                <span className="italic text-slate-500 truncate max-w-xs">
-                                  Notes: &quot;{lesson.notes}&quot;
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-heading text-sm font-bold text-[#2E3856] truncate">
+                          {lesson.title.replace(/([^\s(])\((\d+)\)$/, "$1 ($2)")}
+                        </h3>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">

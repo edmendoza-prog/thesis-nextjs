@@ -274,27 +274,6 @@ function LessonReaderContent() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownload = () => {
-    if (!lesson) return;
-    if (lesson.fileUrl) {
-      window.open(lesson.fileUrl, '_blank');
-      showToast('Opening file download... 📥');
-    } else if (lesson.notes) {
-      const blob = new Blob([lesson.notes], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${lesson.title.replace(/[^a-zA-Z0-9]/g, '_')}_notes.txt`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showToast('Downloaded lesson notes! 📥');
-    } else {
-      showToast('No downloadable file attached to this lesson.');
-    }
-  };
-
   // Sibling index calculation
   const currentIndex = classLessons.findIndex((l) => l.id === lesson?.id);
   const prevLesson = currentIndex > 0 ? classLessons[currentIndex - 1] : null;
@@ -631,28 +610,18 @@ function LessonReaderContent() {
             </div>
           )}
 
-          {/* 6. SLIDES / PRESENTATION BANNER (when downloadable file URL is available) */}
+          {/* 6. SLIDES / PRESENTATION BANNER */}
           {isSlides && lesson.fileUrl && (
-            <div className="rounded-3xl border border-amber-200 bg-amber-50/70 p-6 sm:p-8 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-              <div className="flex items-center gap-4">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white font-extrabold shadow-md text-sm">
-                  SLIDES
-                </div>
-                <div>
-                  <h3 className="font-heading text-lg font-bold text-amber-950">{lesson.fileName}</h3>
-                  <p className="text-xs text-amber-800 mt-0.5">
-                    {lesson.pagesOrDuration} • Presentation slides deck for this lesson
-                  </p>
-                </div>
+            <div className="rounded-3xl border border-amber-200 bg-amber-50/70 p-6 sm:p-8 shadow-xs flex items-center gap-4">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white font-extrabold shadow-md text-sm">
+                SLIDES
               </div>
-              <button
-                type="button"
-                onClick={handleDownload}
-                className="inline-flex items-center gap-2 rounded-2xl bg-amber-600 px-6 py-3 text-xs sm:text-sm font-bold text-white shadow-md hover:bg-amber-700 transition cursor-pointer shrink-0"
-              >
-                <Icon name="download" className="h-4 w-4" />
-                <span>Download Slides Deck</span>
-              </button>
+              <div>
+                <h3 className="font-heading text-lg font-bold text-amber-950">{lesson.fileName}</h3>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  {lesson.pagesOrDuration} • Presentation slides deck for this lesson
+                </p>
+              </div>
             </div>
           )}
 
@@ -667,20 +636,9 @@ function LessonReaderContent() {
                 <p className="text-xs text-slate-500 max-w-sm mx-auto">
                   File: {lesson.fileName} • {lesson.pagesOrDuration}
                 </p>
-                {lesson.fileUrl ? (
-                  <button
-                    type="button"
-                    onClick={handleDownload}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-[#4255FF] px-6 py-3 text-xs sm:text-sm font-bold text-white shadow-md hover:bg-[#3444D9] transition cursor-pointer"
-                  >
-                    <Icon name="download" className="h-4 w-4" />
-                    Download Attached File
-                  </button>
-                ) : (
-                  <p className="text-sm font-semibold text-amber-700 max-w-md mx-auto">
-                    This lesson has no readable text yet because it was uploaded before automatic text conversion was enabled. Please ask your teacher to re-upload the lesson.
-                  </p>
-                )}
+                <p className="text-sm font-semibold text-amber-700 max-w-md mx-auto">
+                  This lesson has no readable text yet because it was uploaded before automatic text conversion was enabled. Please ask your teacher to re-upload the lesson.
+                </p>
               </div>
             )}
 
