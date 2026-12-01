@@ -299,7 +299,7 @@ export async function POST(request: Request) {
 
     let badgeEval = null;
     try {
-      badgeEval = await getStudentBadgesAndExp(userId);
+      badgeEval = await getStudentBadgesAndExp(userId, { recordStudentLevelUp: true });
     } catch (badgeErr) {
       console.warn('Badge evaluation error after activity submission:', badgeErr);
     }
@@ -310,6 +310,7 @@ export async function POST(request: Request) {
 
     const answeredCount = Object.keys(answers).length;
     return NextResponse.json({
+      studentId: userId,
       score,
       maxScore,
       answered: answeredCount,
@@ -319,6 +320,7 @@ export async function POST(request: Request) {
       badgeBonusExp,
       newlyUnlockedBadges,
       expSummary: badgeEval?.expSummary || null,
+      levelUp: badgeEval?.levelUp || null,
     });
   } catch (error) {
     console.error('Student activity submission error:', error);

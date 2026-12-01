@@ -453,10 +453,21 @@ async function ensureBadgesSeededInDb() {
   }
 }
 
-export async function getStudentBadgesAndExp(studentId: number): Promise<{
+export interface StudentLevelUpInfo {
+  level: number;
+  levelTitle: string;
+  totalExp: number;
+  previousLevel: number;
+}
+
+export async function getStudentBadgesAndExp(
+  studentId: number,
+  options?: { recordStudentLevelUp?: boolean }
+): Promise<{
   badges: StudentBadgeStatus[];
   expSummary: StudentExpSummary;
   newlyUnlocked: StudentBadgeStatus[];
+  levelUp: StudentLevelUpInfo | null;
 }> {
   await ensureBadgesSeededInDb();
 
@@ -1056,6 +1067,54 @@ export async function getStudentBadgesAndExp(studentId: number): Promise<{
   const levelInfo = calculateLevelFromExp(totalExp);
   const unlockedCount = finalBadges.filter((b) => b.unlocked).length;
 
+  let levelUp: StudentLevelUpInfo | null = null;
+  if (options?.recordStudentLevelUp && levelInfo.level >= 2) {
+    try {
+      const [seenLevelRows] = await pool.query(
+        `SELECT notification_key FROM student_notification_reads
+         WHERE student_id = ? AND notification_key LIKE 'level-up-lv-%'`,
+        [studentId]
+      );
+      let maxSeenLevel = 1;
+      const seenSet = new Set<string>();
+      (seenLevelRows as Array<{ notification_key?: string }>).forEach((row) => {
+        const key = String(row.notification_key || '');
+        seenSet.add(key);
+        const match = key.match(/^level-up-lv-(\d+)$/);
+        if (match) {
+          const lv = parseInt(match[1], 10);
+          if (!Number.isNaN(lv) && lv > maxSeenLevel) {
+            maxSeenLevel = lv;
+          }
+        }
+      });
+
+      const targetKey = `level-up-lv-${levelInfo.level}`;
+      if (!seenSet.has(targetKey)) {
+        levelUp = {
+          level: levelInfo.level,
+          levelTitle: levelInfo.levelTitle,
+          totalExp,
+          previousLevel: Math.min(maxSeenLevel, levelInfo.level - 1),
+        };
+
+        for (let lv = 2; lv <= levelInfo.level; lv++) {
+          const key = `level-up-lv-${lv}`;
+          if (!seenSet.has(key)) {
+            await pool.query(
+              `INSERT INTO student_notification_reads (student_id, notification_key)
+               VALUES (?, ?)
+               ON DUPLICATE KEY UPDATE read_at = CURRENT_TIMESTAMP`,
+              [studentId, key]
+            );
+          }
+        }
+      }
+    } catch (levelErr) {
+      console.warn('Could not persist student level-up notification state:', levelErr);
+    }
+  }
+
   return {
     badges: finalBadges,
     expSummary: {
@@ -1070,5 +1129,6 @@ export async function getStudentBadgesAndExp(studentId: number): Promise<{
       totalBadgesCount: BADGE_CATALOG.length,
     },
     newlyUnlocked,
+    levelUp,
   };
 }

@@ -36,15 +36,17 @@ export async function POST(request: Request) {
 
     let badgeEval = null;
     try {
-      badgeEval = await getStudentBadgesAndExp(userId);
+      badgeEval = await getStudentBadgesAndExp(userId, { recordStudentLevelUp: true });
     } catch {}
 
     return NextResponse.json({
       success: true,
+      studentId: userId,
       lessonId,
       isRead: markAsRead,
       newlyUnlockedBadges: badgeEval?.newlyUnlocked || [],
       expSummary: badgeEval?.expSummary || null,
+      levelUp: badgeEval?.levelUp || null,
     });
   } catch (error: any) {
     console.error('Lesson read status update error:', error);

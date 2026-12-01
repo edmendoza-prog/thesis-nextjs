@@ -95,6 +95,8 @@ export async function GET(request: Request) {
 
     // Automatically mark lesson as read when a student opens it
     let newlyUnlockedBadges: any[] = [];
+    let expSummary: any = null;
+    let levelUp: any = null;
     if (user.role === 'student') {
       try {
         await pool.query(
@@ -104,8 +106,10 @@ export async function GET(request: Request) {
           [lessonId, user.id]
         );
         rawLesson.is_read = 1;
-        const badgeRes = await getStudentBadgesAndExp(user.id);
+        const badgeRes = await getStudentBadgesAndExp(user.id, { recordStudentLevelUp: true });
         newlyUnlockedBadges = badgeRes.newlyUnlocked;
+        expSummary = badgeRes.expSummary;
+        levelUp = badgeRes.levelUp;
       } catch (readErr) {
         console.warn('Could not auto-mark lesson read:', readErr);
       }
@@ -193,7 +197,10 @@ export async function GET(request: Request) {
         isRead: Boolean(rawLesson.is_read),
       },
       classLessons: siblings,
+      studentId: user.role === 'student' ? user.id : null,
       newlyUnlockedBadges,
+      expSummary,
+      levelUp,
     });
   } catch (error: any) {
     console.error('Lesson detail fetch error:', error);

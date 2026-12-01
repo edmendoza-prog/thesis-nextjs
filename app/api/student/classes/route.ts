@@ -61,7 +61,7 @@ export async function GET() {
     const enrolledClasses = classRows as any[];
     let badgeEval = null;
     try {
-      badgeEval = await getStudentBadgesAndExp(userId);
+      badgeEval = await getStudentBadgesAndExp(userId, { recordStudentLevelUp: true });
     } catch {}
 
     if (enrolledClasses.length === 0) {
@@ -78,6 +78,7 @@ export async function GET() {
             expSummary: badgeEval?.expSummary || null,
             badges: badgeEval?.badges || [],
             newlyUnlockedBadges: badgeEval?.newlyUnlocked || [],
+            levelUp: badgeEval?.levelUp || null,
           },
           classes: [],
         },
@@ -242,6 +243,7 @@ export async function GET() {
         expSummary: badgeEval?.expSummary || null,
         badges: badgeEval?.badges || [],
         newlyUnlockedBadges: badgeEval?.newlyUnlocked || [],
+        levelUp: badgeEval?.levelUp || null,
       },
       classes: formattedClasses,
     }, { headers: NO_STORE_HEADERS });

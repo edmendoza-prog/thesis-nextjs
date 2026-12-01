@@ -4,6 +4,10 @@ import { Suspense, useEffect, useState, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import confetti from 'canvas-confetti';
 import BadgeToast from '@/components/BadgeToast';
+import LevelUpToast, {
+  consumeStudentLevelUp,
+  type LevelUpToastData,
+} from '@/components/LevelUpToast';
 
 type QuestionOption = {
   id: string;
@@ -340,6 +344,10 @@ function StudentAssessmentPlayer() {
     description?: string;
     xp?: number;
   } | null>(null);
+  const [activeLevelUpToast, setActiveLevelUpToast] =
+    useState<LevelUpToastData | null>(null);
+  const [pendingLevelUpToast, setPendingLevelUpToast] =
+    useState<LevelUpToastData | null>(null);
   const [hasAutoSaved, setHasAutoSaved] = useState(false);
 
   // Drag and Drop & Matching States
@@ -897,7 +905,9 @@ function StudentAssessmentPlayer() {
             if (typeof data.expEarned === 'number') {
               setEarnedExp(data.expEarned);
             }
+            let willShowBadgeToast = false;
             if (Array.isArray(data.newlyUnlockedBadges) && data.newlyUnlockedBadges.length > 0) {
+              willShowBadgeToast = true;
               setNewlyUnlockedBadges(data.newlyUnlockedBadges);
               const first = data.newlyUnlockedBadges[0];
               setActiveBadgeToast({
@@ -905,6 +915,33 @@ function StudentAssessmentPlayer() {
                 description: first.description || 'Achievement unlocked',
                 xp: first.exp,
               });
+              if (data.studentId) {
+                try {
+                  const storageKey = `go_learning_seen_badge_toasts_v3_${data.studentId}`;
+                  const raw = localStorage.getItem(storageKey);
+                  const seenSlugs: string[] = raw ? JSON.parse(raw) : [];
+                  const updated = Array.from(
+                    new Set([
+                      ...seenSlugs,
+                      ...data.newlyUnlockedBadges.map((b: any) => b.slug || String(b.id)),
+                    ])
+                  );
+                  localStorage.setItem(storageKey, JSON.stringify(updated));
+                } catch {}
+              }
+            }
+
+            const levelUpAchieved = consumeStudentLevelUp({
+              studentId: data.studentId,
+              expSummary: data.expSummary,
+              serverLevelUp: data.levelUp,
+            });
+            if (levelUpAchieved) {
+              if (willShowBadgeToast) {
+                setPendingLevelUpToast(levelUpAchieved);
+              } else {
+                setActiveLevelUpToast(levelUpAchieved);
+              }
             }
           })
           .catch((err) => console.error('Auto-save assessment error:', err));
@@ -979,9 +1016,29 @@ function StudentAssessmentPlayer() {
       <BadgeToast
         badgeId={activeBadgeToast?.badgeId ?? 'first-submission'}
         open={Boolean(activeBadgeToast)}
-        onClose={() => setActiveBadgeToast(null)}
+        onClose={() => {
+          setActiveBadgeToast(null);
+          if (pendingLevelUpToast) {
+            const nextLevelUp = pendingLevelUpToast;
+            setPendingLevelUpToast(null);
+            setTimeout(() => {
+              setActiveLevelUpToast(nextLevelUp);
+            }, 400);
+          }
+        }}
         description={activeBadgeToast?.description}
         xp={activeBadgeToast?.xp}
+      />
+
+      {/* Play Games style LevelUpToast */}
+      <LevelUpToast
+        level={activeLevelUpToast?.level ?? 2}
+        levelTitle={activeLevelUpToast?.levelTitle ?? 'Curious Reader'}
+        totalExp={activeLevelUpToast?.totalExp}
+        previousLevel={activeLevelUpToast?.previousLevel}
+        description={activeLevelUpToast?.description}
+        open={Boolean(activeLevelUpToast)}
+        onClose={() => setActiveLevelUpToast(null)}
       />
 
       {/* 1. TOP BAR: Clean White with subtle border */}

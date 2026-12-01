@@ -5,6 +5,10 @@ import { Suspense, useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import UserAvatar from "@/app/components/UserAvatar";
 import BadgeToast from "@/components/BadgeToast";
+import LevelUpToast, {
+  consumeStudentLevelUp,
+  type LevelUpToastData,
+} from "@/components/LevelUpToast";
 
 type IconName =
   | "home"
@@ -427,6 +431,10 @@ function StudentDashboardContent() {
   const [badgeToastQueue, setBadgeToastQueue] = useState<
     Array<{ badgeId: string | number; description?: string; xp?: number }>
   >([]);
+  const [activeLevelUpToast, setActiveLevelUpToast] =
+    useState<LevelUpToastData | null>(null);
+  const [pendingLevelUpToast, setPendingLevelUpToast] =
+    useState<LevelUpToastData | null>(null);
   const hasShownInitialBadgeToast = useRef(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -521,6 +529,7 @@ function StudentDashboardContent() {
           ? data.student.newlyUnlockedBadges
           : [];
 
+        let willShowBadgeToast = false;
         if (!hasShownInitialBadgeToast.current) {
           hasShownInitialBadgeToast.current = true;
           const studentIdKey = data.student?.id ? String(data.student.id) : "default";
@@ -556,6 +565,7 @@ function StudentDashboardContent() {
           }
 
           if (toastsToShow.length > 0) {
+            willShowBadgeToast = true;
             const latest = toastsToShow[0];
             setActiveBadgeToast({
               badgeId: latest.slug || latest.id,
@@ -563,6 +573,19 @@ function StudentDashboardContent() {
               xp: latest.exp,
             });
             setBadgeToastQueue([]);
+          }
+        }
+
+        const levelUpAchieved = consumeStudentLevelUp({
+          studentId: data.student?.id,
+          expSummary: data.student?.expSummary,
+          serverLevelUp: data.student?.levelUp,
+        });
+        if (levelUpAchieved) {
+          if (willShowBadgeToast) {
+            setPendingLevelUpToast(levelUpAchieved);
+          } else {
+            setActiveLevelUpToast(levelUpAchieved);
           }
         }
       }
@@ -1479,10 +1502,27 @@ function StudentDashboardContent() {
             setTimeout(() => {
               setActiveBadgeToast(next);
             }, 400);
+          } else if (pendingLevelUpToast) {
+            const nextLevelUp = pendingLevelUpToast;
+            setPendingLevelUpToast(null);
+            setTimeout(() => {
+              setActiveLevelUpToast(nextLevelUp);
+            }, 400);
           }
         }}
         description={activeBadgeToast?.description}
         xp={activeBadgeToast?.xp}
+      />
+
+      {/* Play Games style LevelUpToast */}
+      <LevelUpToast
+        level={activeLevelUpToast?.level ?? 2}
+        levelTitle={activeLevelUpToast?.levelTitle ?? "Curious Reader"}
+        totalExp={activeLevelUpToast?.totalExp}
+        previousLevel={activeLevelUpToast?.previousLevel}
+        description={activeLevelUpToast?.description}
+        open={Boolean(activeLevelUpToast)}
+        onClose={() => setActiveLevelUpToast(null)}
       />
 
       {/* Desktop Fixed Dark Navy Sidebar */}

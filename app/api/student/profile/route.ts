@@ -40,6 +40,7 @@ export async function GET(request: Request) {
       LIMIT 1
     `;
     let queryParams: (string | number)[] = [];
+    let isOwnStudentSession = false;
 
     if (requestedStudentId) {
       const teacherUser = await getCurrentUser('teacher');
@@ -70,6 +71,7 @@ export async function GET(request: Request) {
         }
       } else if (studentUser?.id) {
         queryParams = [studentUser.id];
+        isOwnStudentSession = true;
       } else {
         return NextResponse.json(
           { profile: emptyProfile, error: 'Not authenticated' },
@@ -85,6 +87,7 @@ export async function GET(request: Request) {
         );
       }
       queryParams = [studentUser.id];
+      isOwnStudentSession = true;
     }
 
     const [rows] = await pool.query(querySql, queryParams);
@@ -101,7 +104,9 @@ export async function GET(request: Request) {
 
     let badgesData = null;
     try {
-      badgesData = await getStudentBadgesAndExp(Number(student.user_id));
+      badgesData = await getStudentBadgesAndExp(Number(student.user_id), {
+        recordStudentLevelUp: isOwnStudentSession,
+      });
     } catch (badgeErr) {
       console.warn('Badges evaluation fallback:', badgeErr);
     }
@@ -150,6 +155,7 @@ export async function GET(request: Request) {
         badges: badgesData?.badges || fallbackBadges,
         expSummary: badgesData?.expSummary || fallbackExp,
         newlyUnlockedBadges: badgesData?.newlyUnlocked || [],
+        levelUp: badgesData?.levelUp || null,
       },
       { headers: NO_STORE_HEADERS }
     );

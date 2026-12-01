@@ -6,6 +6,10 @@ import { useRouter } from 'next/navigation';
 import UserAvatar from '@/app/components/UserAvatar';
 import AvatarPickerModal from '@/app/components/AvatarPickerModal';
 import BadgeToast from '@/components/BadgeToast';
+import LevelUpToast, {
+  consumeStudentLevelUp,
+  type LevelUpToastData,
+} from '@/components/LevelUpToast';
 
 // Clean SVG Line Icons (No emojis)
 function ClockIcon({ className = 'w-4 h-4' }: { className?: string }) {
@@ -224,6 +228,10 @@ export default function StudentProfilePage() {
   const [badgeToastQueue, setBadgeToastQueue] = useState<
     Array<{ badgeId: string | number; description?: string; xp?: number }>
   >([]);
+  const [activeLevelUpToast, setActiveLevelUpToast] =
+    useState<LevelUpToastData | null>(null);
+  const [pendingLevelUpToast, setPendingLevelUpToast] =
+    useState<LevelUpToastData | null>(null);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 
   const fullNameInputRef = useRef<HTMLInputElement>(null);
@@ -298,6 +306,7 @@ export default function StudentProfilePage() {
           setExpSummary(data.expSummary || defaultExpSummary);
 
           const currentUserId = Number(data.profile.id);
+          let willShowBadgeToast = false;
           if (lastLoadedUserIdRef.current !== currentUserId) {
             lastLoadedUserIdRef.current = currentUserId;
             const studentIdKey = String(currentUserId);
@@ -337,6 +346,7 @@ export default function StudentProfilePage() {
             }
 
             if (toastsToShow.length > 0) {
+              willShowBadgeToast = true;
               const latest = toastsToShow[0];
               setActiveBadgeToast({
                 badgeId: latest.slug || latest.id,
@@ -344,6 +354,19 @@ export default function StudentProfilePage() {
                 xp: latest.exp,
               });
               setBadgeToastQueue([]);
+            }
+          }
+
+          const levelUpAchieved = consumeStudentLevelUp({
+            studentId: currentUserId,
+            expSummary: data.expSummary,
+            serverLevelUp: data.levelUp,
+          });
+          if (levelUpAchieved) {
+            if (willShowBadgeToast) {
+              setPendingLevelUpToast(levelUpAchieved);
+            } else {
+              setActiveLevelUpToast(levelUpAchieved);
             }
           }
         }
@@ -452,10 +475,27 @@ export default function StudentProfilePage() {
             setTimeout(() => {
               setActiveBadgeToast(next);
             }, 400);
+          } else if (pendingLevelUpToast) {
+            const nextLevelUp = pendingLevelUpToast;
+            setPendingLevelUpToast(null);
+            setTimeout(() => {
+              setActiveLevelUpToast(nextLevelUp);
+            }, 400);
           }
         }}
         description={activeBadgeToast?.description}
         xp={activeBadgeToast?.xp}
+      />
+
+      {/* Play Games style LevelUpToast */}
+      <LevelUpToast
+        level={activeLevelUpToast?.level ?? 2}
+        levelTitle={activeLevelUpToast?.levelTitle ?? 'Curious Reader'}
+        totalExp={activeLevelUpToast?.totalExp}
+        previousLevel={activeLevelUpToast?.previousLevel}
+        description={activeLevelUpToast?.description}
+        open={Boolean(activeLevelUpToast)}
+        onClose={() => setActiveLevelUpToast(null)}
       />
 
       {/* ==================== DESKTOP FIXED SIDEBAR ==================== */}
@@ -706,7 +746,21 @@ export default function StudentProfilePage() {
               }}
             >
               {/* Top-Right Level & Total EXP Pill inside Banner */}
-              <div className="absolute top-4 right-4 sm:top-6 sm:right-8 flex items-center gap-2.5 rounded-2xl bg-black/30 backdrop-blur-md border border-white/20 px-4 py-2 text-white shadow-lg">
+              <div
+                onClick={() =>
+                  setActiveLevelUpToast({
+                    level: expSummary.level,
+                    levelTitle: expSummary.levelTitle,
+                    totalExp: expSummary.totalExp,
+                    description:
+                      expSummary.level >= 2
+                        ? `${expSummary.expToNextLevel} EXP until Level ${expSummary.level + 1}`
+                        : `Earn ${expSummary.expToNextLevel} more EXP to reach Level 2!`,
+                  })
+                }
+                title="Click to preview level status toast"
+                className="absolute top-4 right-4 sm:top-6 sm:right-8 flex items-center gap-2.5 rounded-2xl bg-black/30 hover:bg-black/40 backdrop-blur-md border border-white/20 px-4 py-2 text-white shadow-lg transition cursor-pointer"
+              >
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400 text-slate-950 font-black text-sm shadow-xs">
                   Lv.{expSummary.level}
                 </div>
