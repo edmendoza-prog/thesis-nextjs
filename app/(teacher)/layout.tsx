@@ -443,24 +443,6 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
                       <Icon type="user" className="h-4 w-4 text-[#4255FF]" />
                       <span>Profile</span>
                     </Link>
-
-                    <Link
-                      href="/profile"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-[#EDF0FF] hover:text-[#4255FF] transition-colors"
-                    >
-                      <Icon type="settings" className="h-4 w-4 text-slate-500" />
-                      <span>Settings</span>
-                    </Link>
-
-                    <Link
-                      href="/profile"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-[#EDF0FF] hover:text-[#4255FF] transition-colors"
-                    >
-                      <Icon type="lock" className="h-4 w-4 text-slate-500" />
-                      <span>Change Password</span>
-                    </Link>
                   </div>
 
                   {/* Divider & Log out */}
