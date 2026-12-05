@@ -125,7 +125,9 @@ export async function GET() {
         s.submitted_at
       FROM activities a
       LEFT JOIN activity_submissions s ON s.activity_id = a.id AND s.student_id = ?
-      WHERE a.class_id IN (${placeholders}) AND a.deleted_at IS NULL
+      WHERE a.class_id IN (${placeholders})
+        AND a.deleted_at IS NULL
+        AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
       ORDER BY a.due_date ASC, a.created_at DESC
     `, [userId, ...classIds]);
 

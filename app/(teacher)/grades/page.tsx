@@ -13,9 +13,12 @@ type AttendanceCell = {
   attended: boolean;
 };
 
+type ActivityCategory = 'Quiz' | 'Seatwork' | 'Exam';
+
 type AssessmentCell = {
   id: number;
   title: string;
+  type?: ActivityCategory | string;
   percentage?: number;
   score?: number;
   maxScore?: number;
@@ -166,7 +169,7 @@ function Icon({ type, className = 'h-5 w-5' }: { type: string; className?: strin
     case 'user':
       return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>;
     case 'heart':
-      return <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>;
+      return <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" /></svg>;
     default:
       return null;
   }
@@ -188,6 +191,66 @@ const getInitialRange = () => {
   };
 };
 
+const scoreSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function computeWeightedAssessmentMetrics(
+  assessments: AssessmentCell[],
+  columns?: AssessmentCell[]
+): {
+  hasScores: boolean;
+  percentage: number;
+  status: StudentRecord['status'];
+  totalEarned: number;
+  totalMax: number;
+  gradedCount: number;
+} {
+  const colMaxMap = new Map<number, number>();
+  columns?.forEach((col) => {
+    if (col.maxScore !== undefined && col.maxScore > 0) {
+      colMaxMap.set(col.id, col.maxScore);
+    }
+  });
+
+  let totalEarned = 0;
+  let totalMax = 0;
+  let gradedCount = 0;
+
+  for (const item of assessments) {
+    if (item.score === undefined || item.score === null || !Number.isFinite(Number(item.score))) {
+      continue;
+    }
+    const maxPts = Number(colMaxMap.get(item.id) ?? item.maxScore ?? 100);
+    if (!Number.isFinite(maxPts) || maxPts <= 0) continue;
+    totalEarned += Number(item.score);
+    totalMax += maxPts;
+    gradedCount++;
+  }
+
+  if (gradedCount === 0 || totalMax <= 0) {
+    return {
+      hasScores: false,
+      percentage: 0,
+      status: 'Needs Improvement',
+      totalEarned: 0,
+      totalMax: 0,
+      gradedCount: 0,
+    };
+  }
+
+  const percentage = Number(((totalEarned / totalMax) * 100).toFixed(1));
+  const status: StudentRecord['status'] =
+    percentage >= 90 ? 'Excellent' : percentage >= 75 ? 'Good' : 'Needs Improvement';
+
+  return {
+    hasScores: true,
+    percentage,
+    status,
+    totalEarned: Number(totalEarned.toFixed(2)),
+    totalMax: Number(totalMax.toFixed(2)),
+    gradedCount,
+  };
+}
+
 function ClassRecordContent() {
   const searchParams = useSearchParams();
   const queryClass = searchParams?.get('class') || '';
@@ -206,6 +269,26 @@ function ClassRecordContent() {
   const [availableStudentDirectory, setAvailableStudentDirectory] = useState<StudentRecord[]>([]);
   const [showExportModal, setShowExportModal] = useState(false);
   const [isMarkingAll, setIsMarkingAll] = useState(false);
+
+  // Add Activity Dialog & Inline Score Editing State
+  const [showAddActivityModal, setShowAddActivityModal] = useState(false);
+  const [newActivityName, setNewActivityName] = useState('');
+  const [newActivityMaxPoints, setNewActivityMaxPoints] = useState('100');
+  const [newActivityType, setNewActivityType] = useState<ActivityCategory>('Quiz');
+  const [addActivityError, setAddActivityError] = useState<string | null>(null);
+  const [isSavingActivity, setIsSavingActivity] = useState(false);
+  const [scoreInputDrafts, setScoreInputDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    return () => {
+      scoreSaveTimers.forEach((timer) => clearTimeout(timer));
+      scoreSaveTimers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    setScoreInputDrafts({});
+  }, [selectedSectionId, selectedClassName]);
 
   // Right-click context menu and student profile modal
   const [contextMenu, setContextMenu] = useState<{
@@ -311,12 +394,11 @@ function ClassRecordContent() {
     }
   }, [contextMenu]);
 
-  // Calendar State
-  const initialRange = useMemo(() => getInitialRange(), []);
-  const [startDate, setStartDate] = useState(initialRange.start);
-  const [endDate, setEndDate] = useState(initialRange.end);
+  // Calendar State (initialized client-side after hydration to prevent SSR/timezone date mismatch)
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [showCalendar, setShowCalendar] = useState(false);
-  const [calendarMonth, setCalendarMonth] = useState(new Date());
+  const [calendarMonth, setCalendarMonth] = useState<Date | null>(null);
   const [rangeSelecting, setRangeSelecting] = useState<'none' | 'start'>('none');
   const [tempStart, setTempStart] = useState<string | null>(null);
   const [openAttendanceCell, setOpenAttendanceCell] = useState<{
@@ -395,8 +477,9 @@ function ClassRecordContent() {
         }
       });
 
-      row.push(`${student.percentage}%`);
-      row.push(student.status);
+      const weighted = computeWeightedAssessmentMetrics(student.assessments, assessmentColumns);
+      row.push(weighted.hasScores ? `${weighted.percentage}%` : '—');
+      row.push(weighted.hasScores ? weighted.status : '—');
       rows.push(row);
     });
 
@@ -507,8 +590,9 @@ function ClassRecordContent() {
         }
       });
 
-      row.push(`${student.percentage}%`);
-      row.push(student.status);
+      const weighted = computeWeightedAssessmentMetrics(student.assessments, assessmentColumns);
+      row.push(weighted.hasScores ? `${weighted.percentage}%` : '—');
+      row.push(weighted.hasScores ? weighted.status : '—');
       rows.push(row);
     });
 
@@ -703,23 +787,24 @@ function ClassRecordContent() {
                   </td>
                 </tr>
               ` : students.map((st, i) => {
-                const badgeClass = st.status === 'Excellent' ? 'badge-excellent' : st.status === 'Good' ? 'badge-good' : 'badge-needs';
-                const att = getStudentAttendanceMetrics(st, attendanceDates);
-                return `
+      const weighted = computeWeightedAssessmentMetrics(st.assessments, assessmentColumns);
+      const badgeClass = weighted.status === 'Excellent' ? 'badge-excellent' : weighted.status === 'Good' ? 'badge-good' : 'badge-needs';
+      const att = getStudentAttendanceMetrics(st, attendanceDates);
+      return `
                   <tr>
                     <td class="center" style="color: #64748b;">${i + 1}</td>
                     <td style="font-family: monospace; font-weight: 700;">${st.id}</td>
                     <td style="font-weight: 600;">${st.name}</td>
                     <td class="center"><strong>${att.hasRecords ? `${att.percentage}%` : '—'}</strong></td>
                     ${assessmentColumns.map(col => {
-                      const sc = st.assessments.find(a => a.id === col.id);
-                      return `<td class="center">${sc?.score !== undefined ? `<strong>${sc.score}</strong> <span style="color:#64748b; font-size:10px;">(${sc.percentage}%)</span>` : '<span style="color:#cbd5e1;">—</span>'}</td>`;
-                    }).join('')}
-                    <td class="center"><strong>${st.percentage}%</strong></td>
-                    <td class="center"><span class="badge ${badgeClass}">${st.status}</span></td>
+        const sc = st.assessments.find(a => a.id === col.id);
+        return `<td class="center">${sc?.score !== undefined ? `<strong>${sc.score}</strong> <span style="color:#64748b; font-size:10px;">(${sc.percentage}%)</span>` : '<span style="color:#cbd5e1;">—</span>'}</td>`;
+      }).join('')}
+                    <td class="center"><strong>${weighted.hasScores ? `${weighted.percentage}%` : '—'}</strong></td>
+                    <td class="center">${weighted.hasScores ? `<span class="badge ${badgeClass}">${weighted.status}</span>` : '<span style="color:#cbd5e1;">—</span>'}</td>
                   </tr>
                 `;
-              }).join('')}
+    }).join('')}
             </tbody>
           </table>
 
@@ -762,7 +847,8 @@ function ClassRecordContent() {
     preferredSectionId?: string
   ) => {
     try {
-      const url = `/api/teacher/grades?startDate=${sDate}&endDate=${eDate}`;
+      const resolvedRange = !sDate || !eDate ? getInitialRange() : { start: sDate, end: eDate };
+      const url = `/api/teacher/grades?startDate=${resolvedRange.start}&endDate=${resolvedRange.end}`;
       const response = await fetch(url, { cache: 'no-store' });
       const data = await response.json();
       if (!response.ok || !Array.isArray(data.grades)) return;
@@ -830,7 +916,17 @@ function ClassRecordContent() {
   };
 
   useEffect(() => {
-    loadClassRecords(startDate, endDate, queryClass || undefined, querySection || undefined);
+    let sDate = startDate;
+    let eDate = endDate;
+    if (!sDate || !eDate) {
+      const initial = getInitialRange();
+      sDate = initial.start;
+      eDate = initial.end;
+      setStartDate(sDate);
+      setEndDate(eDate);
+      setCalendarMonth(new Date());
+    }
+    loadClassRecords(sDate, eDate, queryClass || undefined, querySection || undefined);
   }, [queryClass, querySection]);
 
   useEffect(() => {
@@ -857,15 +953,6 @@ function ClassRecordContent() {
     () => selectedClass?.sections.find((s) => s.id === selectedSectionId) ?? selectedClass?.sections[0] ?? null,
     [selectedClass, selectedSectionId]
   );
-
-  const filteredStudents = useMemo(() => {
-    return (selectedSection?.students ?? []).filter((student) => {
-      const query = searchTerm.trim().toLowerCase();
-      const matchesSearch = !query || student.name.toLowerCase().includes(query) || student.id.toLowerCase().includes(query);
-      const matchesStatus = statusFilter === 'All Status' || student.status === statusFilter;
-      return matchesSearch && matchesStatus;
-    });
-  }, [searchTerm, selectedSection, statusFilter]);
 
   const assessmentColumns = useMemo(() => {
     const columns = new Map<number, AssessmentCell>();
@@ -930,6 +1017,20 @@ function ClassRecordContent() {
     };
   };
 
+  const filteredStudents = useMemo(() => {
+    return (selectedSection?.students ?? []).filter((student) => {
+      const query = searchTerm.trim().toLowerCase();
+      const matchesSearch = !query || student.name.toLowerCase().includes(query) || student.id.toLowerCase().includes(query);
+      if (statusFilter === 'All Status') return matchesSearch;
+      if (activeView === 'Assessments') {
+        const weighted = computeWeightedAssessmentMetrics(student.assessments, assessmentColumns);
+        return matchesSearch && weighted.hasScores && weighted.status === statusFilter;
+      }
+      const attStatus = getStudentAttendanceMetrics(student, attendanceDates).status;
+      return matchesSearch && attStatus === statusFilter;
+    });
+  }, [searchTerm, selectedSection, statusFilter, activeView, assessmentColumns, attendanceDates]);
+
   const classAttendanceAverage = useMemo(() => {
     if (!selectedSection || selectedSection.students.length === 0) return 0;
     const enrolledStudents = selectedSection.students;
@@ -942,10 +1043,13 @@ function ClassRecordContent() {
 
   const classGradeAverage = useMemo(() => {
     if (!selectedSection || selectedSection.students.length === 0) return 0;
-    const enrolledStudents = selectedSection.students;
-    const sum = enrolledStudents.reduce((acc, s) => acc + (s.percentage || 0), 0);
-    return Number((sum / enrolledStudents.length).toFixed(1));
-  }, [selectedSection]);
+    const metricsList = selectedSection.students
+      .map((s) => computeWeightedAssessmentMetrics(s.assessments, assessmentColumns))
+      .filter((m) => m.hasScores);
+    if (metricsList.length === 0) return 0;
+    const sum = metricsList.reduce((acc, m) => acc + m.percentage, 0);
+    return Number((sum / metricsList.length).toFixed(1));
+  }, [selectedSection, assessmentColumns]);
 
   const formatDate = (date: string) => {
     if (!date) return '';
@@ -1073,25 +1177,9 @@ function ClassRecordContent() {
                   }
                   return day;
                 });
-                const markedDays = nextAttendance.filter((d) => d.status && d.status !== 'unmarked');
-                const totalMarked = markedDays.length;
-                let percentage = 100;
-                if (totalMarked > 0) {
-                  const scoreSum = markedDays.reduce((acc, d) => {
-                    if (d.status === 'present') return acc + 1;
-                    if (d.status === 'late') return acc + 0.8;
-                    if (d.status === 'excused') return acc + 1;
-                    return acc;
-                  }, 0);
-                  percentage = Number(((scoreSum / totalMarked) * 100).toFixed(1));
-                }
-                const status: StudentRecord['status'] =
-                  percentage >= 90 ? 'Excellent' : percentage >= 75 ? 'Good' : 'Needs Improvement';
                 return {
                   ...st,
                   attendance: nextAttendance,
-                  percentage,
-                  status,
                 };
               }),
             };
@@ -1147,7 +1235,6 @@ function ClassRecordContent() {
                 return {
                   ...st,
                   attendance: nextAttendance,
-                  status: 'Excellent' as const,
                 };
               }),
             };
@@ -1249,9 +1336,10 @@ function ClassRecordContent() {
   )), [modalName, selectedSection]);
 
   const renderCalendarPopover = () => {
-    const year = calendarMonth.getFullYear();
-    const month = calendarMonth.getMonth();
-    const monthName = calendarMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const activeCalendarMonth = calendarMonth ?? new Date();
+    const year = activeCalendarMonth.getFullYear();
+    const month = activeCalendarMonth.getMonth();
+    const monthName = activeCalendarMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
     const firstDayIndex = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -1344,15 +1432,14 @@ function ClassRecordContent() {
                 key={cell.dateStr}
                 type="button"
                 onClick={() => handleCalendarDayClick(cell.dateStr)}
-                className={`relative flex h-8 w-full items-center justify-center rounded-xl text-xs font-semibold transition cursor-pointer ${
-                  isStart || isEnd
-                    ? 'bg-indigo-600 font-extrabold text-white shadow-sm'
-                    : inRange
+                className={`relative flex h-8 w-full items-center justify-center rounded-xl text-xs font-semibold transition cursor-pointer ${isStart || isEnd
+                  ? 'bg-indigo-600 font-extrabold text-white shadow-sm'
+                  : inRange
                     ? 'bg-indigo-50 font-bold text-indigo-700'
                     : cell.isCurrentMonth
-                    ? 'text-slate-800 hover:bg-slate-100'
-                    : 'text-slate-300 hover:bg-slate-50'
-                } ${isToday && !isStart && !isEnd ? 'ring-2 ring-indigo-400/40' : ''}`}
+                      ? 'text-slate-800 hover:bg-slate-100'
+                      : 'text-slate-300 hover:bg-slate-50'
+                  } ${isToday && !isStart && !isEnd ? 'ring-2 ring-indigo-400/40' : ''}`}
               >
                 {cell.dayNum}
               </button>
@@ -1414,11 +1501,10 @@ function ClassRecordContent() {
             <button
               type="button"
               onClick={() => setShowCalendar(!showCalendar)}
-              className={`flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs sm:text-sm font-bold shadow-2xs transition cursor-pointer ${
-                showCalendar
-                  ? 'border-indigo-600 bg-indigo-50/70 text-indigo-700 ring-2 ring-indigo-100'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
+              className={`flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs sm:text-sm font-bold shadow-2xs transition cursor-pointer ${showCalendar
+                ? 'border-indigo-600 bg-indigo-50/70 text-indigo-700 ring-2 ring-indigo-100'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
             >
               <Icon type="calendar" className="h-4 w-4 text-indigo-600" />
               <span>{formatDateRange(startDate, endDate)}</span>
@@ -1570,17 +1656,16 @@ function ClassRecordContent() {
                                 setOpenAttendanceCell(isOpen ? null : { studentId: student.id, date: cellDate });
                               }}
                               title={`${student.name} (${formatDate(cellDate)}): ${status === 'unmarked' ? 'Unmarked (Click to record)' : status.toUpperCase()}`}
-                              className={`inline-flex h-8 w-8 items-center justify-center rounded-xl transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-2xs ${
-                                status === 'present'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 hover:bg-emerald-100'
-                                  : status === 'late'
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded-xl transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-2xs ${status === 'present'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 hover:bg-emerald-100'
+                                : status === 'late'
                                   ? 'bg-amber-50 text-amber-700 border border-amber-200/80 hover:bg-amber-100'
                                   : status === 'excused'
-                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80 hover:bg-indigo-100'
-                                  : status === 'absent'
-                                  ? 'bg-rose-50 text-rose-700 border border-rose-200/80 hover:bg-rose-100'
-                                  : 'bg-slate-50 text-slate-400 hover:bg-slate-100 border border-dashed border-slate-300'
-                              }`}
+                                    ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80 hover:bg-indigo-100'
+                                    : status === 'absent'
+                                      ? 'bg-rose-50 text-rose-700 border border-rose-200/80 hover:bg-rose-100'
+                                      : 'bg-slate-50 text-slate-400 hover:bg-slate-100 border border-dashed border-slate-300'
+                                }`}
                             >
                               {status === 'present' && <Icon type="check" className="h-4 w-4" />}
                               {status === 'late' && <Icon type="clock" className="h-4 w-4" />}
@@ -1592,9 +1677,8 @@ function ClassRecordContent() {
                             {/* Floating Fast Popover */}
                             {isOpen && (
                               <div
-                                className={`absolute left-1/2 -translate-x-1/2 z-50 w-44 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl animate-in fade-in zoom-in-95 ${
-                                  isNearBottom ? 'bottom-full mb-2' : 'top-full mt-2'
-                                }`}
+                                className={`absolute left-1/2 -translate-x-1/2 z-50 w-44 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl animate-in fade-in zoom-in-95 ${isNearBottom ? 'bottom-full mb-2' : 'top-full mt-2'
+                                  }`}
                               >
                                 <div className="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1.5 text-left">
                                   Mark Attendance
@@ -1606,9 +1690,8 @@ function ClassRecordContent() {
                                     setOpenAttendanceCell(null);
                                     updateAttendanceStatus(student, cellDate, 'present');
                                   }}
-                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${
-                                    status === 'present' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-700 hover:bg-emerald-50/60'
-                                  }`}
+                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${status === 'present' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-700 hover:bg-emerald-50/60'
+                                    }`}
                                 >
                                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
                                     <Icon type="check" className="h-3 w-3" />
@@ -1622,9 +1705,8 @@ function ClassRecordContent() {
                                     setOpenAttendanceCell(null);
                                     updateAttendanceStatus(student, cellDate, 'absent');
                                   }}
-                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${
-                                    status === 'absent' ? 'bg-rose-50 text-rose-700' : 'text-slate-700 hover:bg-rose-50/60'
-                                  }`}
+                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${status === 'absent' ? 'bg-rose-50 text-rose-700' : 'text-slate-700 hover:bg-rose-50/60'
+                                    }`}
                                 >
                                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
                                     <Icon type="x" className="h-3 w-3" />
@@ -1638,9 +1720,8 @@ function ClassRecordContent() {
                                     setOpenAttendanceCell(null);
                                     updateAttendanceStatus(student, cellDate, 'late');
                                   }}
-                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${
-                                    status === 'late' ? 'bg-amber-50 text-amber-700' : 'text-slate-700 hover:bg-amber-50/60'
-                                  }`}
+                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${status === 'late' ? 'bg-amber-50 text-amber-700' : 'text-slate-700 hover:bg-amber-50/60'
+                                    }`}
                                 >
                                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
                                     <Icon type="clock" className="h-3 w-3" />
@@ -1654,9 +1735,8 @@ function ClassRecordContent() {
                                     setOpenAttendanceCell(null);
                                     updateAttendanceStatus(student, cellDate, 'excused');
                                   }}
-                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${
-                                    status === 'excused' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-indigo-50/60'
-                                  }`}
+                                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-bold transition text-left cursor-pointer ${status === 'excused' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-700 hover:bg-indigo-50/60'
+                                    }`}
                                 >
                                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
                                     <Icon type="shield" className="h-3 w-3" />
@@ -1694,15 +1774,14 @@ function ClassRecordContent() {
                           </td>
                           <td className="px-4 py-3 text-center">
                             <span
-                              className={`inline-flex rounded-full px-3 py-1 text-xs font-extrabold ${
-                                !att.hasRecords
-                                  ? 'bg-slate-100 text-slate-500'
-                                  : att.status === 'Excellent'
+                              className={`inline-flex rounded-full px-3 py-1 text-xs font-extrabold ${!att.hasRecords
+                                ? 'bg-slate-100 text-slate-500'
+                                : att.status === 'Excellent'
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
                                   : att.status === 'Good'
-                                  ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
-                                  : 'bg-amber-50 text-amber-700 border border-amber-200/60'
-                              }`}
+                                    ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
+                                    : 'bg-amber-50 text-amber-700 border border-amber-200/60'
+                                }`}
                             >
                               {att.status}
                             </span>
@@ -1740,6 +1819,272 @@ function ClassRecordContent() {
     </>
   );
 
+  const handleOpenAddActivityModal = () => {
+    setNewActivityName('');
+    setNewActivityMaxPoints('100');
+    setNewActivityType('Quiz');
+    setAddActivityError(null);
+    setShowAddActivityModal(true);
+  };
+
+  const handleCloseAddActivityModal = () => {
+    if (isSavingActivity) return;
+    setShowAddActivityModal(false);
+    setAddActivityError(null);
+  };
+
+  const handleAddActivitySubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedSection || isSavingActivity) return;
+
+    const trimmedName = newActivityName.trim();
+    if (!trimmedName) {
+      setAddActivityError('Activity name is required.');
+      return;
+    }
+
+    const rawMax = newActivityMaxPoints.trim();
+    const parsedMax = rawMax === '' ? NaN : Number(rawMax);
+    if (!Number.isFinite(parsedMax) || parsedMax <= 0) {
+      setAddActivityError('Max points is required and must be greater than 0.');
+      return;
+    }
+
+    if (!['Quiz', 'Seatwork', 'Exam'].includes(newActivityType)) {
+      setAddActivityError('Type must be Quiz, Seatwork, or Exam.');
+      return;
+    }
+
+    setIsSavingActivity(true);
+    setAddActivityError(null);
+
+    try {
+      const response = await fetch('/api/teacher/grades', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add-activity',
+          classId: Number(selectedSection.id),
+          title: trimmedName,
+          maxPoints: parsedMax,
+          type: newActivityType,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.activity) {
+        setAddActivityError(data?.error || 'Failed to add activity.');
+        return;
+      }
+
+      const createdActivity: AssessmentCell = {
+        id: Number(data.activity.id),
+        title: String(data.activity.title),
+        maxScore: Number(data.activity.maxScore ?? parsedMax),
+        type: data.activity.type || newActivityType,
+      };
+
+      setClassGroups((currentGroups) =>
+        currentGroups.map((group) => {
+          if (group.name !== selectedClass?.name) return group;
+          return {
+            ...group,
+            sections: group.sections.map((sec) => {
+              if (sec.id !== selectedSection.id) return sec;
+              return {
+                ...sec,
+                activities: [...(sec.activities ?? []), createdActivity],
+              };
+            }),
+          };
+        })
+      );
+
+      setShowAddActivityModal(false);
+      setNewActivityName('');
+      setNewActivityMaxPoints('100');
+      setNewActivityType('Quiz');
+      setAddActivityError(null);
+    } catch (err) {
+      console.error('Failed to add activity:', err);
+      setAddActivityError('Network error while saving activity. Please try again.');
+    } finally {
+      setIsSavingActivity(false);
+    }
+  };
+
+  const persistScoreToServer = async (
+    studentUserId: number,
+    activityId: number,
+    score: number | null,
+    maxScore: number
+  ) => {
+    try {
+      if (score === null) {
+        await fetch('/api/teacher/grades', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'delete-score',
+            studentId: studentUserId,
+            activityId,
+          }),
+        });
+      } else {
+        await fetch('/api/teacher/grades', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'save-score',
+            studentId: studentUserId,
+            activityId,
+            score,
+            maxScore,
+          }),
+        });
+      }
+    } catch (err) {
+      console.error('Failed to persist score:', err);
+    }
+  };
+
+  const applyStudentAssessmentScore = (
+    student: StudentRecord,
+    col: AssessmentCell,
+    nextScore: number | null
+  ) => {
+    if (!selectedSection) return;
+    const maxScore = col.maxScore ?? 100;
+    const nextColumns = assessmentColumns;
+
+    setClassGroups((currentGroups) =>
+      currentGroups.map((group) => {
+        if (group.name !== selectedClass?.name) return group;
+        return {
+          ...group,
+          sections: group.sections.map((sec) => {
+            if (sec.id !== selectedSection.id) return sec;
+            return {
+              ...sec,
+              students: sec.students.map((st) => {
+                if (st.id !== student.id && st.userId !== student.userId) return st;
+                let nextAssessments: AssessmentCell[];
+                if (nextScore === null) {
+                  nextAssessments = st.assessments.filter((a) => a.id !== col.id);
+                } else {
+                  const pct = Number(((nextScore / maxScore) * 100).toFixed(1));
+                  const updatedCell: AssessmentCell = {
+                    id: col.id,
+                    title: col.title,
+                    type: col.type,
+                    score: nextScore,
+                    maxScore,
+                    percentage: pct,
+                  };
+                  const exists = st.assessments.some((a) => a.id === col.id);
+                  nextAssessments = exists
+                    ? st.assessments.map((a) => (a.id === col.id ? updatedCell : a))
+                    : [...st.assessments, updatedCell];
+                }
+
+                const weighted = computeWeightedAssessmentMetrics(nextAssessments, nextColumns);
+                return {
+                  ...st,
+                  assessments: nextAssessments,
+                  percentage: weighted.percentage,
+                  status: weighted.status,
+                };
+              }),
+            };
+          }),
+        };
+      })
+    );
+  };
+
+  const handleLearnerScoreChange = (student: StudentRecord, col: AssessmentCell, rawValue: string) => {
+    const studentKey = student.userId ? String(student.userId) : student.id;
+    const cellKey = `${selectedSection?.id ?? ''}:${studentKey}:${col.id}`;
+    setScoreInputDrafts((prev) => ({ ...prev, [cellKey]: rawValue }));
+
+    const existingTimer = scoreSaveTimers.get(cellKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      scoreSaveTimers.delete(cellKey);
+    }
+
+    const trimmed = rawValue.trim();
+    const maxScore = col.maxScore ?? 100;
+    const studentUserId = student.userId ?? Number(student.id);
+
+    if (trimmed === '') {
+      applyStudentAssessmentScore(student, col, null);
+      if (studentUserId && Number.isFinite(studentUserId)) {
+        const timer = setTimeout(() => {
+          scoreSaveTimers.delete(cellKey);
+          persistScoreToServer(studentUserId, col.id, null, maxScore);
+        }, 350);
+        scoreSaveTimers.set(cellKey, timer);
+      }
+      return;
+    }
+
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > maxScore) {
+      return;
+    }
+
+    applyStudentAssessmentScore(student, col, parsed);
+    if (studentUserId && Number.isFinite(studentUserId)) {
+      const timer = setTimeout(() => {
+        scoreSaveTimers.delete(cellKey);
+        persistScoreToServer(studentUserId, col.id, parsed, maxScore);
+      }, 350);
+      scoreSaveTimers.set(cellKey, timer);
+    }
+  };
+
+  const handleLearnerScoreCommit = (student: StudentRecord, col: AssessmentCell) => {
+    const studentKey = student.userId ? String(student.userId) : student.id;
+    const cellKey = `${selectedSection?.id ?? ''}:${studentKey}:${col.id}`;
+    const existingTimer = scoreSaveTimers.get(cellKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      scoreSaveTimers.delete(cellKey);
+    }
+
+    if (!(cellKey in scoreInputDrafts)) return;
+    const rawValue = scoreInputDrafts[cellKey];
+    const trimmed = rawValue.trim();
+    const maxScore = col.maxScore ?? 100;
+    const studentUserId = student.userId ?? Number(student.id);
+
+    if (trimmed === '') {
+      setScoreInputDrafts((prev) => {
+        const next = { ...prev };
+        delete next[cellKey];
+        return next;
+      });
+      if (studentUserId && Number.isFinite(studentUserId)) {
+        persistScoreToServer(studentUserId, col.id, null, maxScore);
+      }
+      return;
+    }
+
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > maxScore) {
+      return;
+    }
+
+    setScoreInputDrafts((prev) => {
+      const next = { ...prev };
+      delete next[cellKey];
+      return next;
+    });
+    if (studentUserId && Number.isFinite(studentUserId)) {
+      persistScoreToServer(studentUserId, col.id, parsed, maxScore);
+    }
+  };
+
   const renderAssessmentsView = () => (
     <>
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -1754,7 +2099,7 @@ function ClassRecordContent() {
           />
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-700 shadow-2xs">
             <Icon type="table" className="h-4 w-4 text-indigo-600" />
             <span>{assessmentColumns.length} Graded Activities</span>
@@ -1771,6 +2116,16 @@ function ClassRecordContent() {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            disabled={!selectedSection}
+            onClick={handleOpenAddActivityModal}
+            className="inline-flex items-center gap-1.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <Icon type="plus" className="h-4 w-4" />
+            <span>Add activity</span>
+          </button>
         </div>
       </div>
 
@@ -1787,14 +2142,19 @@ function ClassRecordContent() {
                   Learner Full Name
                 </th>
                 {assessmentColumns.map((col) => (
-                  <th key={col.id} className="px-4 py-3.5 text-center min-w-[110px]">
+                  <th key={col.id} className="px-4 py-3.5 text-center min-w-[120px]">
                     <span className="block font-bold text-slate-800">{col.title}</span>
                     <span className="block text-[10px] font-semibold text-slate-400 normal-case">
                       Max: {col.maxScore ?? 100} pts
                     </span>
+                    {col.type && (
+                      <span className="mt-0.5 inline-block rounded-md bg-indigo-50 px-1.5 py-0.2 text-[9px] font-bold uppercase tracking-wider text-indigo-600">
+                        {col.type}
+                      </span>
+                    )}
                   </th>
                 ))}
-                <th className="px-4 py-3.5 text-center min-w-[90px]">Average</th>
+                <th className="px-4 py-3.5 text-center min-w-[95px]">Average</th>
                 <th className="px-4 py-3.5 text-center min-w-[120px]">Performance</th>
                 <th className="px-4 py-3.5 text-center min-w-[90px]">Action</th>
               </tr>
@@ -1808,121 +2168,175 @@ function ClassRecordContent() {
                   </td>
                 </tr>
               ) : (
-                filteredStudents.map((student) => (
-                  <tr
-                    key={student.id}
-                    onContextMenu={(e) => handleStudentContextMenu(e, student)}
-                    className="text-sm text-slate-800 hover:bg-slate-50/70 transition-colors group cursor-context-menu"
-                  >
-                    <td
-                      onContextMenu={(e) => handleStudentContextMenu(e, student)}
-                      className="sticky left-0 bg-white group-hover:bg-slate-50/70 px-4 py-3 font-mono font-bold text-xs text-slate-600 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)] cursor-context-menu"
-                    >
-                      {student.id}
-                    </td>
+                filteredStudents.map((student) => {
+                  const weighted = computeWeightedAssessmentMetrics(student.assessments, assessmentColumns);
+                  const studentKey = student.userId ? String(student.userId) : student.id;
 
-                    <td
+                  return (
+                    <tr
+                      key={student.id}
                       onContextMenu={(e) => handleStudentContextMenu(e, student)}
-                      className="sticky left-28 bg-white group-hover:bg-slate-50/70 px-4 py-3 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)] cursor-context-menu"
+                      className="text-sm text-slate-800 hover:bg-slate-50/70 transition-colors group cursor-context-menu"
                     >
-                      <div className="flex items-center justify-between gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setProfileModalStudent(student);
-                            setProfileModalTab('overview');
-                          }}
-                          title="Click or right-click to view student profile"
-                          className="flex items-center gap-3 text-left group/name hover:opacity-90 transition cursor-pointer"
-                        >
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-indigo-100 bg-indigo-50 shadow-2xs group-hover/name:ring-2 group-hover/name:ring-indigo-300 transition-all">
-                            <UserAvatar seed={student.avatarSeed || student.id} size={32} className="h-full w-full object-cover" />
-                          </div>
+                      <td
+                        onContextMenu={(e) => handleStudentContextMenu(e, student)}
+                        className="sticky left-0 bg-white group-hover:bg-slate-50/70 px-4 py-3 font-mono font-bold text-xs text-slate-600 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)] cursor-context-menu"
+                      >
+                        {student.id}
+                      </td>
+
+                      <td
+                        onContextMenu={(e) => handleStudentContextMenu(e, student)}
+                        className="sticky left-28 bg-white group-hover:bg-slate-50/70 px-4 py-3 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)] cursor-context-menu"
+                      >
+                        <div className="flex items-center justify-between gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfileModalStudent(student);
+                              setProfileModalTab('overview');
+                            }}
+                            title="Click or right-click to view student profile"
+                            className="flex items-center gap-3 text-left group/name hover:opacity-90 transition cursor-pointer"
+                          >
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-indigo-100 bg-indigo-50 shadow-2xs group-hover/name:ring-2 group-hover/name:ring-indigo-300 transition-all">
+                              <UserAvatar seed={student.avatarSeed || student.id} size={32} className="h-full w-full object-cover" />
+                            </div>
+                            <div>
+                              <span className="font-bold text-slate-900 whitespace-nowrap group-hover/name:text-indigo-600 transition block">
+                                {student.name}
+                              </span>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfileModalStudent(student);
+                              setProfileModalTab('overview');
+                            }}
+                            title="View Profile (or right-click)"
+                            className="opacity-0 group-hover:opacity-100 transition-opacity p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer"
+                          >
+                            <Icon type="user" className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+
+                      {assessmentColumns.map((col) => {
+                        const maxScore = col.maxScore ?? 100;
+                        const assessment = student.assessments.find((a) => a.id === col.id);
+                        const cellKey = `${selectedSection?.id ?? ''}:${studentKey}:${col.id}`;
+                        const inputValue =
+                          cellKey in scoreInputDrafts
+                            ? scoreInputDrafts[cellKey]
+                            : assessment?.score !== undefined
+                              ? String(assessment.score)
+                              : '';
+                        const trimmed = inputValue.trim();
+                        const numericVal = trimmed === '' ? null : Number(trimmed);
+                        const isInvalid =
+                          numericVal !== null &&
+                          (!Number.isFinite(numericVal) || numericVal < 0 || numericVal > maxScore);
+                        const itemPct =
+                          !isInvalid && numericVal !== null && maxScore > 0
+                            ? Number(((numericVal / maxScore) * 100).toFixed(1))
+                            : assessment?.percentage;
+
+                        const inputTone = isInvalid
+                          ? 'border-rose-400 bg-rose-50 text-rose-700 focus:border-rose-600 focus:ring-2 focus:ring-rose-100'
+                          : trimmed === ''
+                            ? 'border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100'
+                            : (itemPct ?? 0) >= 90
+                              ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800 focus:bg-white focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100'
+                              : (itemPct ?? 0) >= 75
+                                ? 'border-blue-200 bg-blue-50/60 text-blue-800 focus:bg-white focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100'
+                                : 'border-amber-200 bg-amber-50/60 text-amber-800 focus:bg-white focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100';
+
+                        return (
+                          <td key={`${student.id}-assessment-${col.id}`} className="px-3 py-2.5 text-center">
+                            <div className="inline-flex flex-col items-center">
+                              <input
+                                type="number"
+                                min={0}
+                                max={maxScore}
+                                step="any"
+                                value={inputValue}
+                                onChange={(e) => handleLearnerScoreChange(student, col, e.target.value)}
+                                onBlur={() => handleLearnerScoreCommit(student, col)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    (e.currentTarget as HTMLInputElement).blur();
+                                  }
+                                }}
+                                placeholder="—"
+                                aria-label={`${student.name} - ${col.title} score (Max ${maxScore})`}
+                                className={`w-20 rounded-xl border px-2.5 py-1.5 text-center text-xs font-bold outline-none transition ${inputTone}`}
+                              />
+                              <span className="mt-0.5 text-[10px] font-semibold text-slate-400">
+                                {isInvalid
+                                  ? `0–${maxScore}`
+                                  : itemPct !== undefined && trimmed !== ''
+                                    ? `/${maxScore} (${itemPct}%)`
+                                    : `/${maxScore}`}
+                              </span>
+                            </div>
+                          </td>
+                        );
+                      })}
+
+                      <td className="px-4 py-3 text-center font-bold font-mono text-slate-900">
+                        {weighted.hasScores ? (
                           <div>
-                            <span className="font-bold text-slate-900 whitespace-nowrap group-hover/name:text-indigo-600 transition block">
-                              {student.name}
+                            <span>{weighted.percentage}%</span>
+                            <span className="mt-0.5 block font-sans text-[10px] font-semibold text-slate-400">
+                              {weighted.totalEarned}/{weighted.totalMax}
                             </span>
                           </div>
-                        </button>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
 
+                      <td className="px-4 py-3 text-center">
+                        {weighted.hasScores ? (
+                          <span
+                            className={`inline-flex rounded-full px-3 py-1 text-xs font-extrabold ${weighted.status === 'Excellent'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                              : weighted.status === 'Good'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
+                                : 'bg-amber-50 text-amber-700 border border-amber-200/60'
+                              }`}
+                          >
+                            {weighted.status}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-bold text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 text-center">
                         <button
                           type="button"
-                          onClick={() => {
-                            setProfileModalStudent(student);
-                            setProfileModalTab('overview');
-                          }}
-                          title="View Profile (or right-click)"
-                          className="opacity-0 group-hover:opacity-100 transition-opacity p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer"
+                          onClick={() =>
+                            openModal({
+                              kind: 'student',
+                              action: 'delete',
+                              studentId: student.id,
+                              studentUserId: student.userId,
+                              currentName: student.name,
+                            })
+                          }
+                          title="Remove student from this section"
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
                         >
-                          <Icon type="user" className="h-3.5 w-3.5" />
+                          <Icon type="trash" className="h-4 w-4" />
                         </button>
-                      </div>
-                    </td>
-
-                    {assessmentColumns.map((col) => {
-                      const assessment = student.assessments.find((a) => a.id === col.id);
-                      const score = assessment?.percentage;
-                      const scoreTone =
-                        score === undefined
-                          ? 'bg-slate-50 text-slate-400 border border-slate-200'
-                          : score >= 90
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : score >= 75
-                          ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200';
-
-                      return (
-                        <td key={`${student.id}-assessment-${col.id}`} className="px-4 py-3 text-center">
-                          <span className={`inline-flex min-w-12 justify-center rounded-xl px-2.5 py-1 text-xs font-bold ${scoreTone}`}>
-                            {score === undefined ? '—' : `${score}%`}
-                          </span>
-                          {assessment?.score !== undefined && (
-                            <span className="mt-0.5 block text-[10px] font-semibold text-slate-400">
-                              {assessment.score}/{assessment.maxScore ?? col.maxScore ?? 100}
-                            </span>
-                          )}
-                        </td>
-                      );
-                    })}
-
-                    <td className="px-4 py-3 text-center font-bold font-mono text-slate-900">
-                      {student.percentage}%
-                    </td>
-
-                    <td className="px-4 py-3 text-center">
-                      <span
-                        className={`inline-flex rounded-full px-3 py-1 text-xs font-extrabold ${
-                          student.status === 'Excellent'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
-                            : student.status === 'Good'
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200/60'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200/60'
-                        }`}
-                      >
-                        {student.status}
-                      </span>
-                    </td>
-
-                    <td className="px-4 py-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openModal({
-                            kind: 'student',
-                            action: 'delete',
-                            studentId: student.id,
-                            studentUserId: student.userId,
-                            currentName: student.name,
-                          })
-                        }
-                        title="Remove student from this section"
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                      >
-                        <Icon type="trash" className="h-4 w-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -2075,11 +2489,10 @@ function ClassRecordContent() {
                 key={mode}
                 type="button"
                 onClick={() => setActiveView(mode)}
-                className={`rounded-xl px-4 py-1.5 text-xs sm:text-sm font-bold transition cursor-pointer ${
-                  activeView === mode
-                    ? 'bg-white text-indigo-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`rounded-xl px-4 py-1.5 text-xs sm:text-sm font-bold transition cursor-pointer ${activeView === mode
+                  ? 'bg-white text-indigo-600 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 {mode === 'Attendance' ? 'Attendance Sheet' : 'Assessment Grades'}
               </button>
@@ -2092,6 +2505,146 @@ function ClassRecordContent() {
           {activeView === 'Attendance' && renderAttendanceView()}
           {activeView === 'Assessments' && renderAssessmentsView()}
         </section>
+
+        {/* Add Activity Dialog Modal */}
+        {showAddActivityModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-activity-dialog-title"
+            onClick={handleCloseAddActivityModal}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                handleCloseAddActivityModal();
+              }
+            }}
+          >
+            <form
+              onSubmit={handleAddActivitySubmit}
+              onClick={(e) => e.stopPropagation()}
+              noValidate
+              className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-slate-100"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                <div>
+                  <h3 id="add-activity-dialog-title" className="text-lg font-black text-slate-900">
+                    Add Activity
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                    Record points from an actual classroom activity in Gradebook only (does not create an online student activity).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSavingActivity}
+                  onClick={handleCloseAddActivityModal}
+                  aria-label="Close dialog"
+                  className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer disabled:opacity-50"
+                >
+                  <Icon type="x" className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="py-5 space-y-4">
+                {addActivityError && (
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700">
+                    {addActivityError}
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="activity-name-input"
+                    className="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5"
+                  >
+                    Activity name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="activity-name-input"
+                    type="text"
+                    required
+                    autoFocus
+                    disabled={isSavingActivity}
+                    value={newActivityName}
+                    onChange={(e) => {
+                      setNewActivityName(e.target.value);
+                      if (addActivityError) setAddActivityError(null);
+                    }}
+                    placeholder="e.g. Quiz 1, Seatwork 1..."
+                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/80 p-3 text-sm font-medium text-slate-900 outline-none focus:bg-white focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 transition disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="activity-max-points-input"
+                      className="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5"
+                    >
+                      Max points <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="activity-max-points-input"
+                      type="number"
+                      min={1}
+                      step="any"
+                      required
+                      disabled={isSavingActivity}
+                      value={newActivityMaxPoints}
+                      onChange={(e) => {
+                        setNewActivityMaxPoints(e.target.value);
+                        if (addActivityError) setAddActivityError(null);
+                      }}
+                      placeholder="e.g. 100"
+                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/80 p-3 text-sm font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 transition disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="activity-type-select"
+                      className="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5"
+                    >
+                      Type
+                    </label>
+                    <select
+                      id="activity-type-select"
+                      disabled={isSavingActivity}
+                      value={newActivityType}
+                      onChange={(e) => setNewActivityType(e.target.value as ActivityCategory)}
+                      className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm font-bold text-slate-800 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 cursor-pointer transition disabled:opacity-60"
+                    >
+                      <option value="Quiz">Quiz</option>
+                      <option value="Seatwork">Seatwork</option>
+                      <option value="Exam">Exam</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  disabled={isSavingActivity}
+                  onClick={handleCloseAddActivityModal}
+                  className="rounded-2xl border border-slate-200 px-5 py-2.5 text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingActivity}
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm shadow-indigo-600/20 transition cursor-pointer disabled:opacity-60"
+                >
+                  <Icon type="check" className="h-4 w-4" />
+                  <span>{isSavingActivity ? 'Saving...' : 'Save'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Export Dialog Modal */}
         {showExportModal && (
@@ -2284,11 +2837,10 @@ function ClassRecordContent() {
                 </button>
                 <button
                   type="submit"
-                  className={`rounded-2xl px-5 py-2.5 text-xs sm:text-sm font-bold text-white transition shadow-sm cursor-pointer ${
-                    modal.action === 'delete'
-                      ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
-                      : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20'
-                  }`}
+                  className={`rounded-2xl px-5 py-2.5 text-xs sm:text-sm font-bold text-white transition shadow-sm cursor-pointer ${modal.action === 'delete'
+                    ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
+                    : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20'
+                    }`}
                 >
                   {modal.action === 'delete' ? 'Confirm Removal' : 'Enroll Student'}
                 </button>
@@ -2600,11 +3152,10 @@ function ClassRecordContent() {
                         {recentFourBadges.map((badge) => (
                           <div
                             key={badge.id}
-                            className={`group relative flex flex-col justify-between items-center text-center rounded-xl border p-3 transition-all ${
-                              badge.unlocked
-                                ? 'border-emerald-200/90 bg-linear-to-b from-emerald-50/50 via-white to-amber-50/30 shadow-2xs hover:shadow-sm'
-                                : 'border-slate-200 bg-slate-50/60'
-                            }`}
+                            className={`group relative flex flex-col justify-between items-center text-center rounded-xl border p-3 transition-all ${badge.unlocked
+                              ? 'border-emerald-200/90 bg-linear-to-b from-emerald-50/50 via-white to-amber-50/30 shadow-2xs hover:shadow-sm'
+                              : 'border-slate-200 bg-slate-50/60'
+                              }`}
                           >
                             <div className="flex w-full items-center justify-between gap-1 mb-1">
                               <span
@@ -2615,11 +3166,10 @@ function ClassRecordContent() {
                                 {badge.rarity}
                               </span>
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
-                                  badge.unlocked
-                                    ? 'bg-amber-400/20 border border-amber-400/50 text-amber-800'
-                                    : 'bg-slate-200/80 text-slate-600'
-                                }`}
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-black ${badge.unlocked
+                                  ? 'bg-amber-400/20 border border-amber-400/50 text-amber-800'
+                                  : 'bg-slate-200/80 text-slate-600'
+                                  }`}
                               >
                                 +{badge.exp} EXP
                               </span>
@@ -2629,9 +3179,8 @@ function ClassRecordContent() {
                               <img
                                 src={badge.icon}
                                 alt={badge.name}
-                                className={`h-14 w-14 sm:h-16 sm:w-16 object-contain transition-transform duration-300 group-hover:scale-105 ${
-                                  badge.unlocked ? 'drop-shadow-sm opacity-100' : 'opacity-55 grayscale'
-                                }`}
+                                className={`h-14 w-14 sm:h-16 sm:w-16 object-contain transition-transform duration-300 group-hover:scale-105 ${badge.unlocked ? 'drop-shadow-sm opacity-100' : 'opacity-55 grayscale'
+                                  }`}
                               />
                               {!badge.unlocked && (
                                 <span
@@ -2660,9 +3209,9 @@ function ClassRecordContent() {
                                     Earned{' '}
                                     {badge.earnedAt
                                       ? new Date(badge.earnedAt).toLocaleDateString('en-US', {
-                                          month: 'short',
-                                          day: 'numeric',
-                                        })
+                                        month: 'short',
+                                        day: 'numeric',
+                                      })
                                       : 'Recently'}
                                   </span>
                                 </div>
@@ -2711,9 +3260,8 @@ function ClassRecordContent() {
                         {showAllBadges ? 'Less' : 'More'}
                       </span>
                       <svg
-                        className={`w-4 h-4 text-slate-600 transition-transform duration-300 ${
-                          showAllBadges ? 'rotate-180' : 'rotate-0'
-                        }`}
+                        className={`w-4 h-4 text-slate-600 transition-transform duration-300 ${showAllBadges ? 'rotate-180' : 'rotate-0'
+                          }`}
                         viewBox="0 0 24 24"
                         fill="none"
                         stroke="currentColor"
@@ -2734,33 +3282,30 @@ function ClassRecordContent() {
                             <button
                               type="button"
                               onClick={() => setBadgeFilter('all')}
-                              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                badgeFilter === 'all'
-                                  ? 'bg-[#0f6b5a] text-white shadow-xs'
-                                  : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                              }`}
+                              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${badgeFilter === 'all'
+                                ? 'bg-[#0f6b5a] text-white shadow-xs'
+                                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                                }`}
                             >
                               Rest of Badges ({remainingBadges.length})
                             </button>
                             <button
                               type="button"
                               onClick={() => setBadgeFilter('unlocked')}
-                              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                badgeFilter === 'unlocked'
-                                  ? 'bg-emerald-600 text-white shadow-xs'
-                                  : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                              }`}
+                              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${badgeFilter === 'unlocked'
+                                ? 'bg-emerald-600 text-white shadow-xs'
+                                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                                }`}
                             >
                               All Unlocked ({unlockedBadges.length})
                             </button>
                             <button
                               type="button"
                               onClick={() => setBadgeFilter('locked')}
-                              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                badgeFilter === 'locked'
-                                  ? 'bg-slate-800 text-white shadow-xs'
-                                  : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                              }`}
+                              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${badgeFilter === 'locked'
+                                ? 'bg-slate-800 text-white shadow-xs'
+                                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                                }`}
                             >
                               Locked ({lockedBadges.length})
                             </button>
@@ -2782,11 +3327,10 @@ function ClassRecordContent() {
                             {filteredAllBadges.map((badge) => (
                               <div
                                 key={badge.id}
-                                className={`group relative flex flex-col justify-between rounded-xl border p-3.5 transition-all ${
-                                  badge.unlocked
-                                    ? 'border-emerald-300 bg-linear-to-b from-emerald-50/40 via-white to-amber-50/20 shadow-2xs'
-                                    : 'border-slate-200 bg-slate-50/60'
-                                }`}
+                                className={`group relative flex flex-col justify-between rounded-xl border p-3.5 transition-all ${badge.unlocked
+                                  ? 'border-emerald-300 bg-linear-to-b from-emerald-50/40 via-white to-amber-50/20 shadow-2xs'
+                                  : 'border-slate-200 bg-slate-50/60'
+                                  }`}
                               >
                                 <div>
                                   {/* Top Row: Category/Rarity & EXP */}
@@ -2799,11 +3343,10 @@ function ClassRecordContent() {
                                       {badge.rarity}
                                     </span>
                                     <span
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
-                                        badge.unlocked
-                                          ? 'bg-amber-400/25 text-amber-900 border border-amber-400/60'
-                                          : 'bg-slate-200/80 text-slate-700'
-                                      }`}
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-black ${badge.unlocked
+                                        ? 'bg-amber-400/25 text-amber-900 border border-amber-400/60'
+                                        : 'bg-slate-200/80 text-slate-700'
+                                        }`}
                                     >
                                       +{badge.exp} EXP
                                     </span>
@@ -2815,11 +3358,10 @@ function ClassRecordContent() {
                                       <img
                                         src={badge.icon}
                                         alt={badge.name}
-                                        className={`h-14 w-14 sm:h-16 sm:w-16 object-contain transition-transform duration-300 group-hover:scale-105 ${
-                                          badge.unlocked
-                                            ? 'drop-shadow-sm opacity-100'
-                                            : 'opacity-55 grayscale'
-                                        }`}
+                                        className={`h-14 w-14 sm:h-16 sm:w-16 object-contain transition-transform duration-300 group-hover:scale-105 ${badge.unlocked
+                                          ? 'drop-shadow-sm opacity-100'
+                                          : 'opacity-55 grayscale'
+                                          }`}
                                       />
                                       {!badge.unlocked && (
                                         <span
@@ -2865,9 +3407,9 @@ function ClassRecordContent() {
                                       <span className="text-[10px] text-slate-500">
                                         {badge.earnedAt
                                           ? new Date(badge.earnedAt).toLocaleDateString('en-US', {
-                                              month: 'short',
-                                              day: 'numeric',
-                                            })
+                                            month: 'short',
+                                            day: 'numeric',
+                                          })
                                           : 'Earned'}
                                       </span>
                                     </div>

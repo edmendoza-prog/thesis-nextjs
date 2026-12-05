@@ -138,6 +138,8 @@ export async function GET(request: Request) {
           ON s.activity_id = a.id
           AND s.student_id = ?
         WHERE a.id = ?
+          AND a.deleted_at IS NULL
+          AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
         LIMIT 1
       `, [userId, activityId]);
 
@@ -179,7 +181,10 @@ export async function GET(request: Request) {
       JOIN activities a ON a.class_id = se.class_id
       JOIN classes c ON c.id = a.class_id
       LEFT JOIN activity_submissions s ON s.activity_id = a.id AND s.student_id = se.student_id
-      WHERE se.student_id = ? AND se.status = 'active'
+      WHERE se.student_id = ?
+        AND se.status = 'active'
+        AND a.deleted_at IS NULL
+        AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
       ORDER BY a.due_date ASC, a.created_at DESC
     `, [userId]);
 
@@ -253,6 +258,8 @@ export async function POST(request: Request) {
       `SELECT a.id, a.total_points, a.description, a.class_id
        FROM activities a
        WHERE a.id = ?
+         AND a.deleted_at IS NULL
+         AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
        LIMIT 1`,
       [activityId],
     );

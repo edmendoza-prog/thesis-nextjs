@@ -45,7 +45,7 @@ export async function GET() {
       return NextResponse.json({ profile: emptyProfile });
     }
 
-    const defaultSeed = teacher.avatar_seed || teacher.employee_id || String(teacher.user_id) || 'Teacher';
+    const defaultSeed = teacher.avatar_seed || '/mockup-assets/teacher_1_long_hair_glasses.png';
 
     return NextResponse.json({
       profile: {

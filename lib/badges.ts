@@ -525,7 +525,9 @@ export async function getStudentBadgesAndExp(
       const [actRows] = await pool.query(
         `SELECT id, class_id, title, total_points, due_date
          FROM activities
-         WHERE class_id IN (${placeholders}) AND deleted_at IS NULL`,
+         WHERE class_id IN (${placeholders})
+           AND deleted_at IS NULL
+           AND (description IS NULL OR (description NOT LIKE '%"source":"classroom_gradebook"%' AND description NOT LIKE '%"source":"gradebook"%'))`,
         classIds
       );
       allAssignedActivities = actRows as DbActivityRow[];

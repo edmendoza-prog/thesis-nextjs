@@ -238,7 +238,7 @@ export async function GET(
       if (classIds.length > 0) {
         const placeholders = classIds.map(() => '?').join(',');
         const [studentRows] = await pool.query(`SELECT COUNT(DISTINCT student_id) AS total FROM student_enrollments WHERE class_id IN (${placeholders}) AND status = 'active'`, classIds);
-        const [activityRows] = await pool.query(`SELECT COUNT(*) AS total FROM activities WHERE class_id IN (${placeholders}) OR created_by_user_id = ?`, [...classIds, userId]);
+        const [activityRows] = await pool.query(`SELECT COUNT(*) AS total FROM activities WHERE (class_id IN (${placeholders}) OR created_by_user_id = ?) AND deleted_at IS NULL AND (description IS NULL OR (description NOT LIKE '%"source":"classroom_gradebook"%' AND description NOT LIKE '%"source":"gradebook"%'))`, [...classIds, userId]);
         const [gradeRows] = await pool.query(`SELECT COUNT(*) AS total FROM activity_submissions s JOIN activities a ON a.id = s.activity_id WHERE a.class_id IN (${placeholders})`, classIds);
         const [averageRows] = await pool.query(`SELECT COALESCE(ROUND(AVG((s.score / s.max_score) * 100), 1), 0) AS value FROM activity_submissions s JOIN activities a ON a.id = s.activity_id WHERE a.class_id IN (${placeholders})`, classIds);
 
@@ -332,7 +332,11 @@ export async function GET(
       const [rows] = await pool.query(`
         SELECT c.id, c.name, c.section,
           COUNT(DISTINCT se.student_id) AS student_count,
-          COUNT(DISTINCT a.id) AS activity_count
+          COUNT(DISTINCT CASE
+            WHEN a.deleted_at IS NULL
+              AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
+            THEN a.id
+          END) AS activity_count
         FROM classes c
         LEFT JOIN student_enrollments se ON se.class_id = c.id AND se.status = 'active'
         LEFT JOIN activities a ON a.class_id = c.id

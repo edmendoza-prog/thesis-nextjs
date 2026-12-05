@@ -83,7 +83,10 @@ export async function GET() {
       JOIN student_enrollments se ON se.class_id = a.class_id
       JOIN classes c ON c.id = a.class_id
       LEFT JOIN users teacher ON teacher.id = c.teacher_id
-      WHERE se.student_id = ? AND se.status = 'active'`,
+      WHERE se.student_id = ?
+        AND se.status = 'active'
+        AND a.deleted_at IS NULL
+        AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))`,
       [userId]
     );
 
@@ -114,6 +117,7 @@ export async function GET() {
         s.submitted_at,
         a.id AS activity_id,
         a.title AS activity_title,
+        a.description AS activity_description,
         c.name AS class_name,
         c.section AS class_section,
         COALESCE(teacher.name, 'Teacher') AS teacher_name
@@ -131,17 +135,27 @@ export async function GET() {
       const score = Number(row.score ?? 0);
       const maxScore = Number(row.max_score || 100);
       const pct = Math.round((score / maxScore) * 100);
+      const isClassroomPoints =
+        typeof row.activity_description === 'string' &&
+        (row.activity_description.includes('"source":"classroom_gradebook"') ||
+          row.activity_description.includes('"source":"gradebook"'));
       notifications.push({
         key,
         type: 'grade',
-        title: `Assessment Completed: ${row.activity_title}`,
-        message: `You completed "${row.activity_title}" in ${row.class_name}. Score: ${score}/${maxScore} (${pct}%).`,
+        title: isClassroomPoints
+          ? `Classroom Activity Points: ${row.activity_title}`
+          : `Assessment Completed: ${row.activity_title}`,
+        message: isClassroomPoints
+          ? `Teacher ${row.teacher_name} recorded ${score}/${maxScore} (${pct}%) for "${row.activity_title}" in ${row.class_name}.`
+          : `You completed "${row.activity_title}" in ${row.class_name}. Score: ${score}/${maxScore} (${pct}%).`,
         className: row.class_name,
         classSection: row.class_section,
         teacherName: row.teacher_name,
         createdAt: new Date(row.submitted_at).toISOString(),
         isRead: readKeys.has(key),
-        link: `/student-dashboard?tab=Assessment&activityId=${row.activity_id}`,
+        link: isClassroomPoints
+          ? '/student-dashboard'
+          : `/student-dashboard?tab=Assessment&activityId=${row.activity_id}`,
         metadata: { score, maxScore, percentage: pct },
       });
     });

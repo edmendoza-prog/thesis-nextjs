@@ -162,10 +162,7 @@ export default function TeacherProfilePage() {
 
   const effectiveAvatarSeed =
     profile.avatarSeed ||
-    profile.employeeId ||
-    (profile.id ? String(profile.id) : '') ||
-    profile.name ||
-    'Teacher';
+    '/mockup-assets/teacher_1_long_hair_glasses.png';
 
   return (
     <div className="mx-auto max-w-[1120px]">
@@ -254,6 +251,7 @@ export default function TeacherProfilePage() {
         onSelect={handleAvatarSelect}
         title="Customize Teacher Avatar"
         description="Choose a friendly avatar style for your teacher account."
+        defaultCategory="Teachers"
       />
     </div>
   );

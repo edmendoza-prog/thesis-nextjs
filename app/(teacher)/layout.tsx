@@ -397,7 +397,7 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
               >
                 {/* Avatar */}
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 overflow-hidden border border-slate-200 shadow-xs">
-                  <UserAvatar seed={teacherAvatar || teacherName || 'Teacher'} size={36} className="w-full h-full" />
+                  <UserAvatar seed={teacherAvatar || '/mockup-assets/teacher_1_long_hair_glasses.png'} size={36} className="w-full h-full" />
                 </div>
 
                 {/* Name & Role */}
@@ -422,7 +422,7 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
                   {/* Header: User Summary */}
                   <div className="flex items-center gap-3 p-3 border-b border-slate-100 bg-slate-50/70 rounded-xl mb-1.5">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 overflow-hidden border border-slate-200 shadow-xs">
-                      <UserAvatar seed={teacherAvatar || teacherName || 'Teacher'} size={40} className="w-full h-full" />
+                      <UserAvatar seed={teacherAvatar || '/mockup-assets/teacher_1_long_hair_glasses.png'} size={40} className="w-full h-full" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-bold text-slate-900 truncate">{teacherName}</p>

@@ -11,6 +11,17 @@ export interface AvatarOption {
 }
 
 export const PRESET_AVATARS: AvatarOption[] = [
+  // Teacher Avatars (from mockup-assets)
+  { id: 'teacher-1', name: 'Teacher 1', seed: '/mockup-assets/teacher_1_long_hair_glasses.png', category: 'Teachers' },
+  { id: 'teacher-2', name: 'Teacher 2', seed: '/mockup-assets/teacher_2_curly_hair_blazer.png', category: 'Teachers' },
+  { id: 'teacher-3', name: 'Teacher 3', seed: '/mockup-assets/teacher_3_bun_cardigan.png', category: 'Teachers' },
+  { id: 'teacher-4', name: 'Teacher 4', seed: '/mockup-assets/teacher_4_gray_hair_bowtie.png', category: 'Teachers' },
+  { id: 'teacher-5', name: 'Teacher 5', seed: '/mockup-assets/teacher_5_afro_earrings.png', category: 'Teachers' },
+  { id: 'teacher-6', name: 'Teacher 6', seed: '/mockup-assets/teacher_6_black_hair_glasses_tie.png', category: 'Teachers' },
+  { id: 'teacher-7', name: 'Teacher 7', seed: '/mockup-assets/teacher_7_hijab.png', category: 'Teachers' },
+  { id: 'teacher-8', name: 'Teacher 8', seed: '/mockup-assets/teacher_8_ginger_beard_vest.png', category: 'Teachers' },
+  { id: 'teacher-9', name: 'Teacher 9', seed: '/mockup-assets/teacher_9_blonde_bob.png', category: 'Teachers' },
+
   // Student Avatars (from mockup-assets)
   { id: 'mockup-1', name: 'Avatar 1', seed: '/mockup-assets/avatar_1.png', category: 'Students' },
   { id: 'mockup-2', name: 'Avatar 2', seed: '/mockup-assets/avatar_2.png', category: 'Students' },
@@ -84,9 +95,7 @@ export default function AvatarPickerModal({
     }
   }, [defaultCategory, isOpen]);
 
-  if (!isOpen) return null;
-
-  const categories = ['All', 'Students', 'Kids', 'Adventurers', 'Robots', 'Emoji & Fun'];
+  const categories = ['All', 'Teachers', 'Students', 'Kids', 'Adventurers', 'Robots', 'Emoji & Fun'];
 
   const filteredPresets = activeCategory === 'All'
     ? PRESET_AVATARS
@@ -104,11 +113,12 @@ export default function AvatarPickerModal({
   });
   const [isTransitioning, setIsTransitioning] = useState(true);
 
-  // When activeCategory changes, re-center in middle set
+  // When modal opens or activeCategory changes, re-center in middle set
   useEffect(() => {
-    const initIdx = Math.max(0, filteredPresets.findIndex((p) => p.seed === selectedSeed));
+    const targetSeed = currentSeed || selectedSeed;
+    const initIdx = Math.max(0, filteredPresets.findIndex((p) => p.seed === targetSeed));
     setVirtualIndex(initIdx + filteredPresets.length);
-  }, [activeCategory]);
+  }, [activeCategory, isOpen, currentSeed]);
 
   const actualIndex = filteredPresets.length
     ? ((virtualIndex % filteredPresets.length) + filteredPresets.length) % filteredPresets.length
@@ -118,7 +128,7 @@ export default function AvatarPickerModal({
     if (filteredPresets[actualIndex]) {
       setSelectedSeed(filteredPresets[actualIndex].seed);
     }
-  }, [actualIndex]);
+  }, [actualIndex, activeCategory]);
 
   const handleTransitionEnd = () => {
     const N = filteredPresets.length;
@@ -145,6 +155,8 @@ export default function AvatarPickerModal({
 
   const touchStartX = useRef<number | null>(null);
   const mouseStartX = useRef<number | null>(null);
+
+  if (!isOpen) return null;
 
   const handlePrev = () => {
     setIsTransitioning(true);

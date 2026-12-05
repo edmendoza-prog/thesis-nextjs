@@ -21,7 +21,11 @@ export async function GET(request: Request) {
              c.name,
              c.section,
              COUNT(DISTINCT se.student_id) AS student_count,
-             COUNT(DISTINCT a.id) AS activity_count
+             COUNT(DISTINCT CASE
+               WHEN a.deleted_at IS NULL
+                 AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
+               THEN a.id
+             END) AS activity_count
       FROM classes c
       LEFT JOIN student_enrollments se
         ON se.class_id = c.id AND se.status = 'active'
@@ -72,11 +76,11 @@ export async function GET(request: Request) {
     `, [userId]);
 
     const [activityRows] = await pool.query(`
-      SELECT a.id, a.class_id, a.title, a.total_points, a.due_date
+      SELECT a.id, a.class_id, a.title, a.total_points, a.activity_type, a.description, a.due_date
       FROM activities a
       JOIN classes c ON c.id = a.class_id
       WHERE c.teacher_id = ? AND a.deleted_at IS NULL
-      ORDER BY a.due_date ASC, a.created_at ASC
+      ORDER BY a.created_at ASC, a.id ASC
     `, [userId]);
 
     const [lessonCountRows] = await pool.query(`
@@ -88,10 +92,45 @@ export async function GET(request: Request) {
     const lessonsByClass = new Map<number, number>();
     (lessonCountRows as any[]).forEach((l) => lessonsByClass.set(Number(l.class_id), Number(l.count || 0)));
 
+    const activityMaxById = new Map<number, number>();
     const activitiesByClass = new Map<number, any[]>();
     (activityRows as any[]).forEach((activity) => {
+      let parsedType: string | undefined;
+      let parsedMax: number | undefined;
+      let isClassroomOnly = false;
+      if (activity.description) {
+        try {
+          const desc = typeof activity.description === 'string' ? JSON.parse(activity.description) : activity.description;
+          if (desc?.source === 'classroom_gradebook' || desc?.source === 'gradebook') {
+            isClassroomOnly = true;
+          }
+          if (desc?.activityTypeLabel) parsedType = String(desc.activityTypeLabel);
+          else if (desc?.category && ['Quiz', 'Seatwork', 'Exam'].includes(String(desc.category))) parsedType = String(desc.category);
+          if (desc?.maxPoints !== undefined && Number.isFinite(Number(desc.maxPoints)) && Number(desc.maxPoints) > 0) {
+            parsedMax = Number(desc.maxPoints);
+          }
+        } catch {
+          // ignore non-JSON description
+        }
+      }
+      if (!parsedType) {
+        const rawType = String(activity.activity_type || '').toLowerCase();
+        if (rawType === 'quiz') parsedType = 'Quiz';
+        else if (rawType === 'exam') parsedType = 'Exam';
+        else if (rawType === 'assignment') parsedType = 'Seatwork';
+      }
+      const maxScore = parsedMax ?? Number(activity.total_points ?? 100);
+      activityMaxById.set(Number(activity.id), maxScore);
+
       const activities = activitiesByClass.get(Number(activity.class_id)) ?? [];
-      activities.push({ id: Number(activity.id), title: activity.title, maxScore: Number(activity.total_points ?? 100), dueDate: activity.due_date });
+      activities.push({
+        id: Number(activity.id),
+        title: activity.title,
+        maxScore,
+        type: parsedType,
+        isClassroomOnly,
+        dueDate: activity.due_date,
+      });
       activitiesByClass.set(Number(activity.class_id), activities);
     });
     const studentsByClass = new Map<number, any[]>();
@@ -105,19 +144,38 @@ export async function GET(request: Request) {
       const dateStr = String(row.date ?? '').slice(0, 10);
       attendanceByStudent.set(`${row.class_id}:${row.student_id}:${dateStr}`, row);
     });
+    const earnedByStudent = new Map<string, number>();
+    const maxByStudent = new Map<string, number>();
     const scoreByStudent = new Map<string, number>();
-    const scoreCounts = new Map<string, number>();
     const assessmentsByStudent = new Map<string, any[]>();
     (scoreRows as any[]).forEach((row) => {
+      if (row.score == null) return;
+      const numericScore = Number(row.score);
+      if (!Number.isFinite(numericScore)) return;
+      const actId = Number(row.activity_id);
+      const maxScore = Number(activityMaxById.get(actId) ?? row.max_score ?? row.total_points ?? 100);
+      if (!Number.isFinite(maxScore) || maxScore <= 0) return;
+
       const studentKey = `${row.class_id}:${row.student_id}`;
-      const percentage = Number(row.percentage ?? 0);
+      const percentage = Number(((numericScore / maxScore) * 100).toFixed(1));
       const assessments = assessmentsByStudent.get(studentKey) ?? [];
-      assessments.push({ id: Number(row.activity_id), title: row.title, score: row.score == null ? undefined : Number(row.score), maxScore: Number(row.max_score ?? row.total_points ?? 100), percentage });
+      assessments.push({
+        id: actId,
+        title: row.title,
+        score: numericScore,
+        maxScore,
+        percentage,
+      });
       assessmentsByStudent.set(studentKey, assessments);
-      scoreByStudent.set(studentKey, (scoreByStudent.get(studentKey) ?? 0) + percentage);
-      scoreCounts.set(studentKey, (scoreCounts.get(studentKey) ?? 0) + 1);
+      earnedByStudent.set(studentKey, (earnedByStudent.get(studentKey) ?? 0) + numericScore);
+      maxByStudent.set(studentKey, (maxByStudent.get(studentKey) ?? 0) + maxScore);
     });
-    scoreByStudent.forEach((total, studentKey) => scoreByStudent.set(studentKey, Number((total / (scoreCounts.get(studentKey) ?? 1)).toFixed(1))));
+    earnedByStudent.forEach((earned, studentKey) => {
+      const totalMax = maxByStudent.get(studentKey) ?? 0;
+      if (totalMax > 0) {
+        scoreByStudent.set(studentKey, Number(((earned / totalMax) * 100).toFixed(1)));
+      }
+    });
     let dates: string[] = [];
     if (startDateParam && endDateParam) {
       const [sy, sm, sd] = startDateParam.split('-').map(Number);
@@ -227,6 +285,68 @@ export async function POST(request: Request) {
 
     const body = await request.json();
 
+    if (body?.action === 'add-activity') {
+      const classId = Number(body.classId ?? 0);
+      const title = String(body.title ?? '').trim();
+      const maxPoints = Number(body.maxPoints);
+      const rawType = String(body.type ?? 'Quiz').trim();
+      const allowedTypes = ['Quiz', 'Seatwork', 'Exam'] as const;
+
+      if (!classId) {
+        return NextResponse.json({ error: 'Valid section is required' }, { status: 400 });
+      }
+      if (!title) {
+        return NextResponse.json({ error: 'Activity name is required' }, { status: 400 });
+      }
+      if (!Number.isFinite(maxPoints) || maxPoints <= 0) {
+        return NextResponse.json({ error: 'Max points must be greater than 0' }, { status: 400 });
+      }
+      if (!allowedTypes.includes(rawType as (typeof allowedTypes)[number])) {
+        return NextResponse.json({ error: 'Type must be Quiz, Seatwork, or Exam' }, { status: 400 });
+      }
+
+      const [classRows] = await pool.query(
+        user.role === 'admin'
+          ? 'SELECT id FROM classes WHERE id = ? AND deleted_at IS NULL LIMIT 1'
+          : 'SELECT id FROM classes WHERE id = ? AND teacher_id = ? AND deleted_at IS NULL LIMIT 1',
+        user.role === 'admin' ? [classId] : [classId, userId],
+      );
+      if (!(classRows as any[])[0]) {
+        return NextResponse.json({ error: 'Section not found or unauthorized' }, { status: 404 });
+      }
+
+      const dbActivityType =
+        rawType === 'Quiz' ? 'quiz' : rawType === 'Exam' ? 'exam' : 'assignment';
+
+      const descriptionPayload = JSON.stringify({
+        source: 'classroom_gradebook',
+        activityTypeLabel: rawType,
+        maxPoints,
+      });
+
+      const totalPointsInt = Math.max(1, Math.round(maxPoints));
+
+      const [insertResult] = await pool.query(
+        `INSERT INTO activities (title, description, class_id, activity_type, total_points, due_date, created_by_user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, ?)`,
+        [title, descriptionPayload, classId, dbActivityType, totalPointsInt, userId],
+      );
+
+      return NextResponse.json(
+        {
+          success: true,
+          activity: {
+            id: Number((insertResult as any).insertId),
+            title,
+            maxScore: maxPoints,
+            type: rawType,
+            isClassroomOnly: true,
+          },
+        },
+        { status: 201 },
+      );
+    }
+
     if (body?.action === 'save-score') {
       const studentId = Number(body.studentId ?? 0);
       const activityId = Number(body.activityId ?? 0);
@@ -236,14 +356,49 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Valid student, activity, score, and maximum score are required' }, { status: 400 });
       }
 
+      const [activityCheck] = await pool.query(
+        user.role === 'admin'
+          ? 'SELECT a.id FROM activities a WHERE a.id = ? AND a.deleted_at IS NULL LIMIT 1'
+          : 'SELECT a.id FROM activities a JOIN classes c ON c.id = a.class_id WHERE a.id = ? AND c.teacher_id = ? AND a.deleted_at IS NULL LIMIT 1',
+        user.role === 'admin' ? [activityId] : [activityId, userId],
+      );
+      if (!(activityCheck as any[])[0]) {
+        return NextResponse.json({ error: 'Activity not found or unauthorized' }, { status: 404 });
+      }
+
       await pool.query(
-        `INSERT INTO activity_submissions (student_id, activity_id, score, max_score, graded_by, status, submitted_at)
-         VALUES (?, ?, ?, ?, ?, 'completed', CURRENT_TIMESTAMP)
-         ON DUPLICATE KEY UPDATE score = VALUES(score), max_score = VALUES(max_score), graded_by = VALUES(graded_by), updated_at = CURRENT_TIMESTAMP`,
+        `INSERT INTO activity_submissions (student_id, activity_id, score, max_score, graded_by, graded_at, status, submitted_at)
+         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'completed', CURRENT_TIMESTAMP)
+         ON DUPLICATE KEY UPDATE score = VALUES(score), max_score = VALUES(max_score), graded_by = VALUES(graded_by), graded_at = CURRENT_TIMESTAMP, status = 'completed', updated_at = CURRENT_TIMESTAMP`,
         [studentId, activityId, score, maxScore, userId],
       );
 
       return NextResponse.json({ success: true, score, maxScore, percentage: Number(((score / maxScore) * 100).toFixed(1)) });
+    }
+
+    if (body?.action === 'delete-score') {
+      const studentId = Number(body.studentId ?? 0);
+      const activityId = Number(body.activityId ?? 0);
+      if (!studentId || !activityId) {
+        return NextResponse.json({ error: 'Valid student and activity are required' }, { status: 400 });
+      }
+
+      const [activityCheck] = await pool.query(
+        user.role === 'admin'
+          ? 'SELECT a.id FROM activities a WHERE a.id = ? AND a.deleted_at IS NULL LIMIT 1'
+          : 'SELECT a.id FROM activities a JOIN classes c ON c.id = a.class_id WHERE a.id = ? AND c.teacher_id = ? AND a.deleted_at IS NULL LIMIT 1',
+        user.role === 'admin' ? [activityId] : [activityId, userId],
+      );
+      if (!(activityCheck as any[])[0]) {
+        return NextResponse.json({ error: 'Activity not found or unauthorized' }, { status: 404 });
+      }
+
+      await pool.query(
+        'DELETE FROM activity_submissions WHERE student_id = ? AND activity_id = ?',
+        [studentId, activityId],
+      );
+
+      return NextResponse.json({ success: true, studentId, activityId });
     }
 
     if (body?.action === 'save-attendance') {

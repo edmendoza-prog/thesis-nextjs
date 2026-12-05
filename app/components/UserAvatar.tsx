@@ -36,7 +36,7 @@ export default function UserAvatar({
     avatarUrl = rawSeed;
   } else if (rawSeed.startsWith('mockup-assets/')) {
     avatarUrl = `/${rawSeed}`;
-  } else if (/^avatar_\d+(\.png)?$/i.test(rawSeed)) {
+  } else if (/^(avatar_\d+|teacher_\d+[a-z0-9_]*)(\.png)?$/i.test(rawSeed)) {
     const filename = rawSeed.endsWith('.png') ? rawSeed : `${rawSeed}.png`;
     avatarUrl = `/mockup-assets/${filename}`;
   } else {

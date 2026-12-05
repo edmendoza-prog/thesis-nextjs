@@ -48,7 +48,7 @@ export async function GET() {
 
       try {
         const [activityRows] = await pool.query(
-          `SELECT COUNT(*) AS total FROM activities WHERE class_id IN (${classPlaceholders}) OR created_by_user_id = ?`,
+          `SELECT COUNT(*) AS total FROM activities WHERE (class_id IN (${classPlaceholders}) OR created_by_user_id = ?) AND deleted_at IS NULL AND (description IS NULL OR (description NOT LIKE '%"source":"classroom_gradebook"%' AND description NOT LIKE '%"source":"gradebook"%'))`,
           [...classIds, userId]
         );
         totalActivities = Number((activityRows as any[])[0]?.total ?? 0);
