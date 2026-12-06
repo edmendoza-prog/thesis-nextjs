@@ -139,7 +139,9 @@ export async function GET(request: Request) {
           AND s.student_id = ?
         WHERE a.id = ?
           AND a.deleted_at IS NULL
-          AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
+          AND a.live_game_id IS NULL
+          AND a.activity_type != 'game'
+          AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%' AND a.description NOT LIKE '%"source":"live_game"%'))
         LIMIT 1
       `, [userId, activityId]);
 
@@ -184,7 +186,9 @@ export async function GET(request: Request) {
       WHERE se.student_id = ?
         AND se.status = 'active'
         AND a.deleted_at IS NULL
-        AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
+        AND a.live_game_id IS NULL
+        AND a.activity_type != 'game'
+        AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%' AND a.description NOT LIKE '%"source":"live_game"%'))
       ORDER BY a.due_date ASC, a.created_at DESC
     `, [userId]);
 
@@ -259,7 +263,9 @@ export async function POST(request: Request) {
        FROM activities a
        WHERE a.id = ?
          AND a.deleted_at IS NULL
-         AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
+         AND a.live_game_id IS NULL
+         AND a.activity_type != 'game'
+         AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%' AND a.description NOT LIKE '%"source":"live_game"%'))
        LIMIT 1`,
       [activityId],
     );

@@ -60,7 +60,6 @@ function TeacherAuthContent() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [employeeId, setEmployeeId] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -80,7 +79,7 @@ function TeacherAuthContent() {
     setError('');
 
     if (!fullName.trim()) {
-      setError('Please enter your full name and title.');
+      setError('Please enter your full name.');
       return;
     }
     if (!selectedAvatar) {
@@ -102,7 +101,7 @@ function TeacherAuthContent() {
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError('Please enter a valid institutional email address.');
+      setError('Please enter a valid email address.');
       return;
     }
     if (password.length < 6) {
@@ -126,7 +125,6 @@ function TeacherAuthContent() {
           password: password,
           role: 'teacher',
           avatarSeed: selectedAvatar,
-          employeeId: employeeId.trim() || null,
           department,
           designation,
         }),
@@ -176,7 +174,7 @@ function TeacherAuthContent() {
 
       try {
         localStorage.removeItem('teacher_profile');
-      } catch {}
+      } catch { }
       router.refresh();
       router.push('/dashboard');
     } catch (err) {
@@ -237,18 +235,6 @@ function TeacherAuthContent() {
   const handleNextAvatar = () => {
     setIsTransitioning(true);
     setVirtualIndex((prev) => prev + 1);
-  };
-
-  const handleRandomizeAvatar = () => {
-    let nextActual = Math.floor(Math.random() * TEACHER_AVATARS.length);
-    if (nextActual === actualIndex) {
-      nextActual = (nextActual + 1) % TEACHER_AVATARS.length;
-    }
-    let delta = nextActual - actualIndex;
-    if (delta > 4) delta -= TEACHER_AVATARS.length;
-    if (delta < -4) delta += TEACHER_AVATARS.length;
-    setIsTransitioning(true);
-    setVirtualIndex((prev) => prev + delta);
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -331,21 +317,18 @@ function TeacherAuthContent() {
           /* 3 Thin Progress Bars above the form that turn teal as user advances */
           <div className="flex gap-2.5 w-full mb-9" aria-label="Sign-up Progress">
             <div
-              className={`flex-1 h-1.5 rounded-full transition-colors duration-250 ${
-                step >= 1 ? 'bg-[#0bc2cf]' : 'bg-[#e5e7eb]'
-              }`}
+              className={`flex-1 h-1.5 rounded-full transition-colors duration-250 ${step >= 1 ? 'bg-[#0bc2cf]' : 'bg-[#e5e7eb]'
+                }`}
               title="Step 1: Educator Profile"
             />
             <div
-              className={`flex-1 h-1.5 rounded-full transition-colors duration-250 ${
-                step >= 2 ? 'bg-[#0bc2cf]' : 'bg-[#e5e7eb]'
-              }`}
+              className={`flex-1 h-1.5 rounded-full transition-colors duration-250 ${step >= 2 ? 'bg-[#0bc2cf]' : 'bg-[#e5e7eb]'
+                }`}
               title="Step 2: Faculty Credentials"
             />
             <div
-              className={`flex-1 h-1.5 rounded-full transition-colors duration-250 ${
-                step >= 3 ? 'bg-[#0bc2cf]' : 'bg-[#e5e7eb]'
-              }`}
+              className={`flex-1 h-1.5 rounded-full transition-colors duration-250 ${step >= 3 ? 'bg-[#0bc2cf]' : 'bg-[#e5e7eb]'
+                }`}
               title="Step 3: Ready"
             />
           </div>
@@ -370,14 +353,14 @@ function TeacherAuthContent() {
                 Welcome Back, Educator!
               </h1>
               <p className="text-base font-medium text-[#6f6f6f] mt-2">
-                Enter your institutional email and password to access your faculty workspace.
+                Enter your email address and password to access your faculty workspace.
               </p>
             </div>
 
             <form onSubmit={handleLoginSubmit} className="space-y-5">
               <div>
                 <label className="block text-sm font-bold text-[#1a1a1a] mb-2">
-                  Institutional Email Address
+                  Email Address
                 </label>
                 <input
                   type="email"
@@ -477,22 +460,13 @@ function TeacherAuthContent() {
 
                 {/* Horizontal Avatar Selection Carousel (Referenced Cover-flow Style) */}
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="block text-sm font-bold text-[#1a1a1a] uppercase tracking-wider">
-                        Choose Avatar
-                      </label>
-                      <p className="text-xs text-[#6f6f6f] mt-0.5">
-                        Slide horizontally or tap arrows to pick your preferred educator avatar
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRandomizeAvatar}
-                      className="text-xs font-bold text-[#0bc2cf] hover:underline flex items-center gap-1 cursor-pointer bg-white px-2.5 py-1 rounded-full border border-[#0bc2cf]/30 hover:bg-[#0bc2cf]/10 transition shadow-xs"
-                    >
-                      <span>🎲</span> Random
-                    </button>
+                  <div>
+                    <label className="block text-sm font-bold text-[#1a1a1a] uppercase tracking-wider">
+                      Choose Avatar
+                    </label>
+                    <p className="text-xs text-[#6f6f6f] mt-0.5">
+                      Slide horizontally or tap arrows to pick your preferred educator avatar
+                    </p>
                   </div>
 
                   {/* Stage Container with Transparent Background & Centered Alignment */}
@@ -551,9 +525,8 @@ function TeacherAuthContent() {
                     <div className="w-full overflow-hidden relative h-full flex items-center pointer-events-auto">
                       <div
                         onTransitionEnd={handleTransitionEnd}
-                        className={`absolute left-1/2 top-1/2 -translate-y-1/2 flex items-center will-change-transform ${
-                          isTransitioning ? 'transition-transform duration-300 ease-out' : 'transition-none'
-                        }`}
+                        className={`absolute left-1/2 top-1/2 -translate-y-1/2 flex items-center will-change-transform ${isTransitioning ? 'transition-transform duration-300 ease-out' : 'transition-none'
+                          }`}
                         style={{
                           transform: `translateX(-${(virtualIndex * 110) + 55}px)`,
                         }}
@@ -573,13 +546,12 @@ function TeacherAuthContent() {
                               className="w-[110px] flex items-center justify-center shrink-0 cursor-pointer transition-all duration-300"
                             >
                               <div
-                                className={`rounded-full flex items-center justify-center overflow-hidden transition-all duration-300 bg-white ${
-                                  isCenter
-                                    ? 'w-24 h-24 sm:w-26 sm:h-26 ring-4 ring-[#0bc2cf] shadow-lg scale-115 z-20'
-                                    : dist === 1
+                                className={`rounded-full flex items-center justify-center overflow-hidden transition-all duration-300 bg-white ${isCenter
+                                  ? 'w-24 h-24 sm:w-26 sm:h-26 ring-4 ring-[#0bc2cf] shadow-lg scale-115 z-20'
+                                  : dist === 1
                                     ? 'w-18 h-18 sm:w-20 sm:h-20 ring-2 ring-slate-200 shadow-xs opacity-75 scale-95 z-10 hover:opacity-100 hover:scale-100'
                                     : 'w-14 h-14 sm:w-16 sm:h-16 ring-2 ring-slate-200/60 shadow-xs opacity-40 scale-85 z-0 hover:opacity-75 hover:scale-90'
-                                }`}
+                                  }`}
                               >
                                 <UserAvatar seed={avatar.seed} size={isCenter ? 104 : 80} className="w-full h-full object-cover" />
                               </div>
@@ -594,11 +566,11 @@ function TeacherAuthContent() {
                 {/* Full Name Input */}
                 <div>
                   <label className="block text-sm font-bold text-[#1a1a1a] mb-2 uppercase tracking-wider">
-                    Full Name with Title
+                    Full Name
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Maria Santos, LPT"
+                    placeholder="e.g. Maria Santos"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     className="w-full px-4 py-3.5 rounded-xl border-[1.5px] border-[#e5e7eb] bg-white text-[#1a1a1a] text-base font-medium placeholder-[#9ca3af] focus:border-[#0bc2cf] focus-visible:outline-2 focus-visible:outline-[#0bc2cf] focus-visible:outline-offset-1 transition-colors"
@@ -698,10 +670,10 @@ function TeacherAuthContent() {
                   </button>
                 </div>
 
-                {/* Institutional Email */}
+                {/* Email Address */}
                 <div>
                   <label className="block text-sm font-bold text-[#1a1a1a] mb-2 uppercase tracking-wider">
-                    Institutional Email Address
+                    Email Address
                   </label>
                   <input
                     type="email"
@@ -760,20 +732,6 @@ function TeacherAuthContent() {
                       </button>
                     </div>
                   </div>
-                </div>
-
-                {/* Optional Employee ID */}
-                <div>
-                  <label className="block text-sm font-bold text-[#1a1a1a] mb-2">
-                    Employee ID (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. T-1001"
-                    value={employeeId}
-                    onChange={(e) => setEmployeeId(e.target.value)}
-                    className="w-full px-4 py-3.5 rounded-xl border-[1.5px] border-[#e5e7eb] bg-white text-[#1a1a1a] text-base font-medium placeholder-[#9ca3af] focus:border-[#0bc2cf] focus-visible:outline-2 focus-visible:outline-[#0bc2cf] focus-visible:outline-offset-1 transition-colors"
-                  />
                 </div>
 
                 {/* Confirmation Checkbox */}
@@ -843,7 +801,7 @@ function TeacherAuthContent() {
                     <span className="text-[#1a1a1a] font-bold">{designation}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#6f6f6f] font-medium">Institutional Email</span>
+                    <span className="text-[#6f6f6f] font-medium">Email Address</span>
                     <span className="text-[#1a1a1a] font-bold">{email}</span>
                   </div>
                 </div>
@@ -853,7 +811,7 @@ function TeacherAuthContent() {
                   onClick={() => {
                     try {
                       localStorage.removeItem('teacher_profile');
-                    } catch {}
+                    } catch { }
                     router.refresh();
                     router.push('/dashboard');
                   }}

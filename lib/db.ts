@@ -7,17 +7,45 @@ config();
 // Parse Postgres BIGINT (OID 20) as JS number to match mysql2 behavior for IDs and COUNT(*)
 types.setTypeParser(20, (val: string) => parseInt(val, 10));
 
-const connectionString =
+const rawConnectionString =
   process.env.DATABASE_URL ||
-  `postgresql://${encodeURIComponent(process.env.DB_USER || 'postgres.usrbtogxmotmtmbppbvs')}:${encodeURIComponent(process.env.DB_PASSWORD || '')}@${process.env.DB_HOST || 'aws-0-ap-southeast-1.pooler.supabase.com'}:${process.env.DB_PORT || '5432'}/${process.env.DB_NAME || 'postgres'}`;
+  `postgresql://${encodeURIComponent(process.env.DB_USER || 'postgres.usrbtogxmotmtmbppbvs')}:${encodeURIComponent(process.env.DB_PASSWORD || '')}@${process.env.DB_HOST || 'aws-0-ap-southeast-1.pooler.supabase.com'}:${process.env.DB_PORT || '6543'}/${process.env.DB_NAME || 'postgres'}`;
 
-const pgPool = new Pool({
-  connectionString,
-  ssl: { rejectUnauthorized: false },
-  max: 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
-});
+// Use Supabase Transaction Pooler (:6543) instead of Session Pooler (:5432) unless explicitly overridden,
+// preventing session-slot exhaustion across Next.js dev workers and HMR reloads.
+const connectionString =
+  process.env.DB_FORCE_SESSION_POOLER === 'true'
+    ? rawConnectionString
+    : rawConnectionString.replace(/(\.pooler\.supabase\.com):5432\//i, '$1:6543/');
+
+const globalForDb = globalThis as unknown as {
+  __thesisPgPool?: Pool;
+};
+
+function createPgPool(): Pool {
+  const instance = new Pool({
+    connectionString,
+    ssl: { rejectUnauthorized: false },
+    max: Number(process.env.DB_POOL_MAX || 6),
+    idleTimeoutMillis: 15000,
+    connectionTimeoutMillis: 20000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    allowExitOnIdle: true,
+  });
+
+  // Prevent unhandled error events when remote pooler closes an idle socket
+  instance.on('error', (err) => {
+    console.warn('[db] Idle PostgreSQL client error (evicted from pool):', err?.message || err);
+  });
+
+  return instance;
+}
+
+const pgPool = globalForDb.__thesisPgPool ?? createPgPool();
+if (process.env.NODE_ENV !== 'production') {
+  globalForDb.__thesisPgPool = pgPool;
+}
 
 const CONFLICT_TARGETS: Record<string, string> = {
   activity_submissions: 'student_id, activity_id',
@@ -168,38 +196,88 @@ function translateMysqlToPostgres(rawSql: string, rawParams: any[] = []): { sql:
   return { sql, params };
 }
 
-async function executeQuery(clientOrPool: Pool | PoolClient, rawSql: string, rawParams: any[] = []): Promise<[any, any]> {
-  const { sql, params } = translateMysqlToPostgres(rawSql, rawParams);
-  const res = await clientOrPool.query(sql, params);
-  const command = (res.command || '').toUpperCase();
+function isTransientConnectionError(err: any): boolean {
+  const msg = String(err?.message || '') + ' ' + String(err?.cause?.message || '');
+  const code = String(err?.code || '');
+  return (
+    /Connection terminated/i.test(msg) ||
+    /connection timeout/i.test(msg) ||
+    /Client has encountered a connection error/i.test(msg) ||
+    /server closed the connection unexpectedly/i.test(msg) ||
+    ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', '57P01', '08006', '08003', '08001'].includes(code)
+  );
+}
 
-  if (command === 'SELECT' || command === 'SHOW') {
-    return [res.rows, res.fields];
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function executeQuery(
+  clientOrPool: Pool | PoolClient,
+  rawSql: string,
+  rawParams: any[] = [],
+  allowRetry: boolean = false
+): Promise<[any, any]> {
+  const { sql, params } = translateMysqlToPostgres(rawSql, rawParams);
+  let lastErr: unknown;
+  const maxAttempts = allowRetry ? 3 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await clientOrPool.query(sql, params);
+      const command = (res.command || '').toUpperCase();
+
+      if (command === 'SELECT' || command === 'SHOW') {
+        return [res.rows, res.fields];
+      }
+
+      const header = {
+        insertId: res.rows?.[0]?.id !== undefined ? Number(res.rows[0].id) : 0,
+        affectedRows: res.rowCount ?? 0,
+        rowCount: res.rowCount ?? 0,
+      };
+      return [header, res.fields];
+    } catch (err) {
+      lastErr = err;
+      if (!allowRetry || attempt >= maxAttempts || !isTransientConnectionError(err)) {
+        throw err;
+      }
+      await sleep(attempt * 300);
+    }
   }
 
-  const header = {
-    insertId: res.rows?.[0]?.id !== undefined ? Number(res.rows[0].id) : 0,
-    affectedRows: res.rowCount ?? 0,
-    rowCount: res.rowCount ?? 0,
-  };
-  return [header, res.fields];
+  throw lastErr;
+}
+
+async function connectWithRetry(maxAttempts: number = 3): Promise<PoolClient> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await pgPool.connect();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxAttempts || !isTransientConnectionError(err)) {
+        throw err;
+      }
+      await sleep(attempt * 300);
+    }
+  }
+  throw lastErr;
 }
 
 const pool = {
   async query(sql: string, params?: any[]): Promise<[any, any]> {
-    return executeQuery(pgPool, sql, params || []);
+    return executeQuery(pgPool, sql, params || [], true);
   },
   async execute(sql: string, params?: any[]): Promise<[any, any]> {
-    return executeQuery(pgPool, sql, params || []);
+    return executeQuery(pgPool, sql, params || [], true);
   },
   async getConnection() {
-    const client = await pgPool.connect();
+    const client = await connectWithRetry();
     return {
       async query(sql: string, params?: any[]): Promise<[any, any]> {
-        return executeQuery(client, sql, params || []);
+        return executeQuery(client, sql, params || [], false);
       },
       async execute(sql: string, params?: any[]): Promise<[any, any]> {
-        return executeQuery(client, sql, params || []);
+        return executeQuery(client, sql, params || [], false);
       },
       async beginTransaction() {
         await client.query('BEGIN');
@@ -216,6 +294,9 @@ const pool = {
     };
   },
   async end() {
+    if (globalForDb.__thesisPgPool === pgPool) {
+      delete globalForDb.__thesisPgPool;
+    }
     await pgPool.end();
   },
 };

@@ -9,14 +9,13 @@ type Profile = {
   id?: number;
   name: string;
   email: string;
-  employeeId: string;
   department: string;
   designation: string;
   bio: string;
   avatarSeed?: string;
 };
 
-const emptyProfile: Profile = { name: '', email: '', employeeId: '', department: '', designation: '', bio: '', avatarSeed: '' };
+const emptyProfile: Profile = { name: '', email: '', department: '', designation: '', bio: '', avatarSeed: '' };
 
 export default function TeacherProfilePage() {
   const router = useRouter();
@@ -209,10 +208,6 @@ export default function TeacherProfilePage() {
             <div className="my-5 border-t border-primary-100" />
             <div className="space-y-3 text-left text-sm">
               <p>
-                <span className="block text-xs font-bold uppercase tracking-wide text-foreground-400">Employee ID</span>
-                <span className="mt-1 block font-semibold text-foreground-700">{profile.employeeId || 'Not set'}</span>
-              </p>
-              <p>
                 <span className="block text-xs font-bold uppercase tracking-wide text-foreground-400">Department</span>
                 <span className="mt-1 block font-semibold text-foreground-700">{profile.department || 'Not set'}</span>
               </p>
@@ -227,9 +222,8 @@ export default function TeacherProfilePage() {
             <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6">
               <label className="block text-sm font-bold text-foreground-700">Full name<input required value={profile.name} onChange={(event) => updateProfile('name', event.target.value)} className="mt-2 w-full rounded-lg border border-background-300 bg-background-50 px-4 py-3 text-foreground-900 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-100" /></label>
               <label className="block text-sm font-bold text-foreground-700">Email address<input required type="email" value={profile.email} onChange={(event) => updateProfile('email', event.target.value)} className="mt-2 w-full rounded-lg border border-background-300 bg-background-50 px-4 py-3 text-foreground-900 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-100" /></label>
-              <label className="block text-sm font-bold text-foreground-700">Employee ID<input value={profile.employeeId} onChange={(event) => updateProfile('employeeId', event.target.value)} placeholder="e.g. T-1001" className="mt-2 w-full rounded-lg border border-background-300 bg-background-50 px-4 py-3 text-foreground-900 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-100" /></label>
               <label className="block text-sm font-bold text-foreground-700">Department<input value={profile.department} onChange={(event) => updateProfile('department', event.target.value)} placeholder="e.g. Elementary" className="mt-2 w-full rounded-lg border border-background-300 bg-background-50 px-4 py-3 text-foreground-900 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-100" /></label>
-              <label className="block text-sm font-bold text-foreground-700 sm:col-span-2">Designation<input value={profile.designation} onChange={(event) => updateProfile('designation', event.target.value)} placeholder="e.g. Grade Teacher" className="mt-2 w-full rounded-lg border border-background-300 bg-background-50 px-4 py-3 text-foreground-900 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-100" /></label>
+              <label className="block text-sm font-bold text-foreground-700">Designation<input value={profile.designation} onChange={(event) => updateProfile('designation', event.target.value)} placeholder="e.g. Grade Teacher" className="mt-2 w-full rounded-lg border border-background-300 bg-background-50 px-4 py-3 text-foreground-900 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-100" /></label>
               <label className="block text-sm font-bold text-foreground-700 sm:col-span-2">About you<textarea value={profile.bio} onChange={(event) => updateProfile('bio', event.target.value)} rows={5} placeholder="Share a short introduction with your students and colleagues." className="mt-2 w-full resize-y rounded-lg border border-background-300 bg-background-50 px-4 py-3 text-foreground-900 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-100" /></label>
             </div>
             <div className="flex flex-col gap-3 border-t border-primary-200 bg-background-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">

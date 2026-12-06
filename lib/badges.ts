@@ -527,7 +527,9 @@ export async function getStudentBadgesAndExp(
          FROM activities
          WHERE class_id IN (${placeholders})
            AND deleted_at IS NULL
-           AND (description IS NULL OR (description NOT LIKE '%"source":"classroom_gradebook"%' AND description NOT LIKE '%"source":"gradebook"%'))`,
+           AND live_game_id IS NULL
+           AND activity_type != 'game'
+           AND (description IS NULL OR (description NOT LIKE '%"source":"classroom_gradebook"%' AND description NOT LIKE '%"source":"gradebook"%' AND description NOT LIKE '%"source":"live_game"%'))`,
         classIds
       );
       allAssignedActivities = actRows as DbActivityRow[];

@@ -14,81 +14,87 @@ export async function GET(request: Request) {
     const startDateParam = searchParams.get('startDate');
     const endDateParam = searchParams.get('endDate');
 
+    const [
+      [rows],
+      [studentRows],
+      [availableStudentRows],
+      [attendanceRows],
+    ] = await Promise.all([
+      pool.query(`
+        SELECT c.id,
+               c.name,
+               c.section,
+               COUNT(DISTINCT se.student_id) AS student_count,
+               COUNT(DISTINCT CASE
+                 WHEN a.deleted_at IS NULL
+                   AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
+                 THEN a.id
+               END) AS activity_count
+        FROM classes c
+        LEFT JOIN student_enrollments se
+          ON se.class_id = c.id AND se.status = 'active'
+        LEFT JOIN activities a
+          ON a.class_id = c.id
+        WHERE c.teacher_id = ? AND c.deleted_at IS NULL
+        GROUP BY c.id, c.name, c.section
+        ORDER BY c.id ASC
+      `, [userId]),
+      pool.query(`
+        SELECT se.class_id, u.id, u.name, COALESCE(u.student_number, u.email) AS student_number,
+               u.email, u.avatar_seed, u.created_at, COALESCE(u.life_span, 100) AS life_span
+        FROM student_enrollments se
+        JOIN classes c ON c.id = se.class_id
+        JOIN users u ON u.id = se.student_id
+        WHERE se.status = 'active' AND c.teacher_id = ?
+        ORDER BY u.name ASC
+      `, [userId]),
+      pool.query(`
+        SELECT u.id, u.name, u.email, u.avatar_seed
+        FROM users u
+        WHERE u.user_type = 'student'
+          AND u.id NOT IN (
+            SELECT student_id FROM student_enrollments se
+            JOIN classes c ON c.id = se.class_id
+            WHERE c.teacher_id = ? AND se.status = 'active'
+          )
+        ORDER BY u.name ASC
+      `, [userId]),
+      pool.query(`
+        SELECT a.class_id, a.student_id, DATE_FORMAT(a.date, '%Y-%m-%d') AS date, a.status
+        FROM attendance a
+        JOIN classes c ON c.id = a.class_id
+        WHERE c.teacher_id = ?
+        ORDER BY a.date DESC
+      `, [userId]),
+    ]);
 
-
-    const [rows] = await pool.query(`
-      SELECT c.id,
-             c.name,
-             c.section,
-             COUNT(DISTINCT se.student_id) AS student_count,
-             COUNT(DISTINCT CASE
-               WHEN a.deleted_at IS NULL
-                 AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))
-               THEN a.id
-             END) AS activity_count
-      FROM classes c
-      LEFT JOIN student_enrollments se
-        ON se.class_id = c.id AND se.status = 'active'
-      LEFT JOIN activities a
-        ON a.class_id = c.id
-      WHERE c.teacher_id = ? AND c.deleted_at IS NULL
-      GROUP BY c.id, c.name, c.section
-      ORDER BY c.id ASC
-    `, [userId]);
-
-    const [studentRows] = await pool.query(`
-      SELECT se.class_id, u.id, u.name, COALESCE(u.student_number, u.email) AS student_number,
-             u.email, u.avatar_seed, u.created_at, COALESCE(u.life_span, 100) AS life_span
-      FROM student_enrollments se
-      JOIN classes c ON c.id = se.class_id
-      JOIN users u ON u.id = se.student_id
-      WHERE se.status = 'active' AND c.teacher_id = ?
-      ORDER BY u.name ASC
-    `, [userId]);
-
-    const [availableStudentRows] = await pool.query(`
-      SELECT u.id, u.name, u.email, u.avatar_seed
-      FROM users u
-      WHERE u.user_type = 'student'
-        AND u.id NOT IN (
-          SELECT student_id FROM student_enrollments se
-          JOIN classes c ON c.id = se.class_id
-          WHERE c.teacher_id = ? AND se.status = 'active'
-        )
-      ORDER BY u.name ASC
-    `, [userId]);
-
-    const [attendanceRows] = await pool.query(`
-      SELECT a.class_id, a.student_id, DATE_FORMAT(a.date, '%Y-%m-%d') AS date, a.status
-      FROM attendance a
-      JOIN classes c ON c.id = a.class_id
-      WHERE c.teacher_id = ?
-      ORDER BY a.date DESC
-    `, [userId]);
-
-    const [scoreRows] = await pool.query(`
-      SELECT a.class_id, a.id AS activity_id, a.title, a.total_points, a.due_date, s.student_id, s.score, s.max_score, ROUND((s.score / s.max_score) * 100, 1) AS percentage
-      FROM activity_submissions s
-      JOIN activities a ON a.id = s.activity_id
-      JOIN classes c ON c.id = a.class_id
-      WHERE c.teacher_id = ? AND a.deleted_at IS NULL
-      ORDER BY a.due_date ASC, a.created_at ASC
-    `, [userId]);
-
-    const [activityRows] = await pool.query(`
-      SELECT a.id, a.class_id, a.title, a.total_points, a.activity_type, a.description, a.due_date
-      FROM activities a
-      JOIN classes c ON c.id = a.class_id
-      WHERE c.teacher_id = ? AND a.deleted_at IS NULL
-      ORDER BY a.created_at ASC, a.id ASC
-    `, [userId]);
-
-    const [lessonCountRows] = await pool.query(`
-      SELECT class_id, COUNT(*) AS count
-      FROM lessons
-      WHERE is_visible = 1
-      GROUP BY class_id
-    `);
+    const [
+      [scoreRows],
+      [activityRows],
+      [lessonCountRows],
+    ] = await Promise.all([
+      pool.query(`
+        SELECT a.class_id, a.id AS activity_id, a.title, a.total_points, a.due_date, s.student_id, s.score, s.max_score, ROUND((s.score / s.max_score) * 100, 1) AS percentage
+        FROM activity_submissions s
+        JOIN activities a ON a.id = s.activity_id
+        JOIN classes c ON c.id = a.class_id
+        WHERE c.teacher_id = ? AND a.deleted_at IS NULL
+        ORDER BY a.due_date ASC, a.created_at ASC
+      `, [userId]),
+      pool.query(`
+        SELECT a.id, a.class_id, a.title, a.total_points, a.activity_type, a.description, a.due_date, a.live_game_id
+        FROM activities a
+        JOIN classes c ON c.id = a.class_id
+        WHERE c.teacher_id = ? AND a.deleted_at IS NULL
+        ORDER BY a.created_at ASC, a.id ASC
+      `, [userId]),
+      pool.query(`
+        SELECT class_id, COUNT(*) AS count
+        FROM lessons
+        WHERE is_visible = 1
+        GROUP BY class_id
+      `),
+    ]);
     const lessonsByClass = new Map<number, number>();
     (lessonCountRows as any[]).forEach((l) => lessonsByClass.set(Number(l.class_id), Number(l.count || 0)));
 
@@ -97,17 +103,22 @@ export async function GET(request: Request) {
     (activityRows as any[]).forEach((activity) => {
       let parsedType: string | undefined;
       let parsedMax: number | undefined;
+      let parsedLiveGameId: number | undefined =
+        activity.live_game_id != null ? Number(activity.live_game_id) : undefined;
       let isClassroomOnly = false;
       if (activity.description) {
         try {
           const desc = typeof activity.description === 'string' ? JSON.parse(activity.description) : activity.description;
-          if (desc?.source === 'classroom_gradebook' || desc?.source === 'gradebook') {
+          if (desc?.source === 'classroom_gradebook' || desc?.source === 'gradebook' || desc?.source === 'live_game') {
             isClassroomOnly = true;
           }
           if (desc?.activityTypeLabel) parsedType = String(desc.activityTypeLabel);
-          else if (desc?.category && ['Quiz', 'Seatwork', 'Exam'].includes(String(desc.category))) parsedType = String(desc.category);
+          else if (desc?.category && ['Quiz', 'Seatwork', 'Exam', 'Live game'].includes(String(desc.category))) parsedType = String(desc.category);
           if (desc?.maxPoints !== undefined && Number.isFinite(Number(desc.maxPoints)) && Number(desc.maxPoints) > 0) {
             parsedMax = Number(desc.maxPoints);
+          }
+          if (parsedLiveGameId === undefined && desc?.liveGameId && Number.isFinite(Number(desc.liveGameId))) {
+            parsedLiveGameId = Number(desc.liveGameId);
           }
         } catch {
           // ignore non-JSON description
@@ -118,6 +129,7 @@ export async function GET(request: Request) {
         if (rawType === 'quiz') parsedType = 'Quiz';
         else if (rawType === 'exam') parsedType = 'Exam';
         else if (rawType === 'assignment') parsedType = 'Seatwork';
+        else if (rawType === 'game') parsedType = 'Live game';
       }
       const maxScore = parsedMax ?? Number(activity.total_points ?? 100);
       activityMaxById.set(Number(activity.id), maxScore);
@@ -128,6 +140,7 @@ export async function GET(request: Request) {
         title: activity.title,
         maxScore,
         type: parsedType,
+        liveGameId: parsedLiveGameId,
         isClassroomOnly,
         dueDate: activity.due_date,
       });
@@ -148,6 +161,8 @@ export async function GET(request: Request) {
     const maxByStudent = new Map<string, number>();
     const scoreByStudent = new Map<string, number>();
     const assessmentsByStudent = new Map<string, any[]>();
+    const earnedByActivity = new Map<number, number>();
+    const countByActivity = new Map<number, number>();
     (scoreRows as any[]).forEach((row) => {
       if (row.score == null) return;
       const numericScore = Number(row.score);
@@ -155,6 +170,9 @@ export async function GET(request: Request) {
       const actId = Number(row.activity_id);
       const maxScore = Number(activityMaxById.get(actId) ?? row.max_score ?? row.total_points ?? 100);
       if (!Number.isFinite(maxScore) || maxScore <= 0) return;
+
+      earnedByActivity.set(actId, (earnedByActivity.get(actId) ?? 0) + numericScore);
+      countByActivity.set(actId, (countByActivity.get(actId) ?? 0) + 1);
 
       const studentKey = `${row.class_id}:${row.student_id}`;
       const percentage = Number(((numericScore / maxScore) * 100).toFixed(1));
@@ -169,6 +187,17 @@ export async function GET(request: Request) {
       assessmentsByStudent.set(studentKey, assessments);
       earnedByStudent.set(studentKey, (earnedByStudent.get(studentKey) ?? 0) + numericScore);
       maxByStudent.set(studentKey, (maxByStudent.get(studentKey) ?? 0) + maxScore);
+    });
+    activitiesByClass.forEach((acts) => {
+      acts.forEach((act) => {
+        const cnt = countByActivity.get(act.id) ?? 0;
+        const sumEarned = earnedByActivity.get(act.id) ?? 0;
+        act.gradedCount = cnt;
+        act.averagePercentage =
+          cnt > 0 && act.maxScore > 0
+            ? Number(((sumEarned / (cnt * act.maxScore)) * 100).toFixed(1))
+            : null;
+      });
     });
     earnedByStudent.forEach((earned, studentKey) => {
       const totalMax = maxByStudent.get(studentKey) ?? 0;
@@ -399,6 +428,41 @@ export async function POST(request: Request) {
       );
 
       return NextResponse.json({ success: true, studentId, activityId });
+    }
+
+    if (body?.action === 'delete-activity') {
+      const activityId = Number(body.activityId ?? 0);
+      if (!activityId) {
+        return NextResponse.json({ error: 'Valid activity ID is required' }, { status: 400 });
+      }
+
+      const [activityCheck] = await pool.query(
+        user.role === 'admin'
+          ? 'SELECT a.id, a.class_id FROM activities a WHERE a.id = ? AND a.deleted_at IS NULL LIMIT 1'
+          : 'SELECT a.id, a.class_id FROM activities a JOIN classes c ON c.id = a.class_id WHERE a.id = ? AND c.teacher_id = ? AND a.deleted_at IS NULL LIMIT 1',
+        user.role === 'admin' ? [activityId] : [activityId, userId],
+      );
+      if (!(activityCheck as any[])[0]) {
+        return NextResponse.json({ error: 'Activity column not found or unauthorized' }, { status: 404 });
+      }
+
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        await conn.query('DELETE FROM activity_submissions WHERE activity_id = ?', [activityId]);
+        await conn.query(
+          'UPDATE activities SET deleted_at = CURRENT_TIMESTAMP, live_game_id = NULL WHERE id = ?',
+          [activityId],
+        );
+        await conn.commit();
+      } catch (txErr) {
+        await conn.rollback();
+        throw txErr;
+      } finally {
+        conn.release();
+      }
+
+      return NextResponse.json({ success: true, activityId, message: 'Activity column deleted successfully' });
     }
 
     if (body?.action === 'save-attendance') {

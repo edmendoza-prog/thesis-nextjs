@@ -13,15 +13,18 @@ type AttendanceCell = {
   attended: boolean;
 };
 
-type ActivityCategory = 'Quiz' | 'Seatwork' | 'Exam';
+type ActivityCategory = 'Quiz' | 'Seatwork' | 'Exam' | 'Live game';
 
 type AssessmentCell = {
   id: number;
   title: string;
   type?: ActivityCategory | string;
+  liveGameId?: number;
   percentage?: number;
   score?: number;
   maxScore?: number;
+  gradedCount?: number;
+  averagePercentage?: number | null;
 };
 
 type StudentRecord = {
@@ -156,6 +159,8 @@ function Icon({ type, className = 'h-5 w-5' }: { type: string; className?: strin
       return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 5v14M5 12h14" /></svg>;
     case 'trash':
       return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6" /></svg>;
+    case 'edit':
+      return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>;
     case 'users':
       return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>;
     case 'arrow-left':
@@ -255,13 +260,16 @@ function ClassRecordContent() {
   const searchParams = useSearchParams();
   const queryClass = searchParams?.get('class') || '';
   const querySection = searchParams?.get('section') || '';
+  const queryView = searchParams?.get('view') || '';
 
   const [classGroups, setClassGroups] = useState<ClassGroup[]>([]);
   const [selectedClassName, setSelectedClassName] = useState(queryClass);
   const [selectedSectionId, setSelectedSectionId] = useState(querySection);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All Status');
-  const [activeView, setActiveView] = useState<ViewMode>('Attendance');
+  const [activeView, setActiveView] = useState<ViewMode>(
+    queryView === 'Assessments' ? 'Assessments' : 'Attendance'
+  );
   const [modal, setModal] = useState<ModalState | null>(null);
   const [modalName, setModalName] = useState('');
   const [modalStudentId, setModalStudentId] = useState('');
@@ -278,6 +286,10 @@ function ClassRecordContent() {
   const [addActivityError, setAddActivityError] = useState<string | null>(null);
   const [isSavingActivity, setIsSavingActivity] = useState(false);
   const [scoreInputDrafts, setScoreInputDrafts] = useState<Record<string, string>>({});
+  const [isEditingColumns, setIsEditingColumns] = useState(false);
+  const [deleteColumnTarget, setDeleteColumnTarget] = useState<AssessmentCell | null>(null);
+  const [isDeletingColumn, setIsDeletingColumn] = useState(false);
+  const [deleteColumnError, setDeleteColumnError] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -288,7 +300,22 @@ function ClassRecordContent() {
 
   useEffect(() => {
     setScoreInputDrafts({});
+    setIsEditingColumns(false);
+    setDeleteColumnTarget(null);
+    setDeleteColumnError(null);
+    if (selectedSectionId) {
+      try {
+        localStorage.setItem('teacher_current_section_id', selectedSectionId);
+      } catch {
+        // ignore
+      }
+    }
   }, [selectedSectionId, selectedClassName]);
+
+  useEffect(() => {
+    if (queryView === 'Assessments') setActiveView('Assessments');
+    else if (queryView === 'Attendance') setActiveView('Attendance');
+  }, [queryView]);
 
   // Right-click context menu and student profile modal
   const [contextMenu, setContextMenu] = useState<{
@@ -886,6 +913,14 @@ function ClassRecordContent() {
 
       if (groups.length > 0) {
         let nextClassName = preferredClassName;
+        if (!nextClassName && preferredSectionId) {
+          const groupWithSection = groups.find((g) =>
+            g.sections.some((s) => s.id === preferredSectionId)
+          );
+          if (groupWithSection) {
+            nextClassName = groupWithSection.name;
+          }
+        }
         if (!nextClassName) {
           const exists = groups.some((g) => g.name === selectedClassName);
           nextClassName = exists ? selectedClassName : groups[0].name;
@@ -2085,6 +2120,88 @@ function ClassRecordContent() {
     }
   };
 
+  const handleConfirmDeleteColumn = async () => {
+    if (!deleteColumnTarget || !selectedSection || isDeletingColumn) return;
+    const targetId = deleteColumnTarget.id;
+    setIsDeletingColumn(true);
+    setDeleteColumnError(null);
+
+    // Clear any pending debounced score saves for this column
+    Array.from(scoreSaveTimers.entries()).forEach(([key, timer]) => {
+      if (key.endsWith(`:${targetId}`)) {
+        clearTimeout(timer);
+        scoreSaveTimers.delete(key);
+      }
+    });
+
+    try {
+      const res = await fetch('/api/teacher/grades', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete-activity',
+          activityId: targetId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDeleteColumnError(data?.error || 'Failed to delete column.');
+        return;
+      }
+
+      const remainingColumns = assessmentColumns.filter((c) => c.id !== targetId);
+
+      setScoreInputDrafts((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (k.endsWith(`:${targetId}`)) {
+            delete next[k];
+          }
+        });
+        return next;
+      });
+
+      setClassGroups((currentGroups) =>
+        currentGroups.map((group) => {
+          if (group.name !== selectedClass?.name) return group;
+          return {
+            ...group,
+            sections: group.sections.map((sec) => {
+              if (sec.id !== selectedSection.id) return sec;
+              return {
+                ...sec,
+                activities: (sec.activities ?? []).filter((a) => a.id !== targetId),
+                students: sec.students.map((st) => {
+                  const nextAssessments = st.assessments.filter((a) => a.id !== targetId);
+                  const weighted = computeWeightedAssessmentMetrics(
+                    nextAssessments,
+                    remainingColumns
+                  );
+                  return {
+                    ...st,
+                    assessments: nextAssessments,
+                    percentage: weighted.percentage,
+                    status: weighted.status,
+                  };
+                }),
+              };
+            }),
+          };
+        })
+      );
+
+      setDeleteColumnTarget(null);
+      if (remainingColumns.length === 0) {
+        setIsEditingColumns(false);
+      }
+    } catch (err) {
+      console.error('Failed to delete activity column:', err);
+      setDeleteColumnError('Network error while deleting column. Please try again.');
+    } finally {
+      setIsDeletingColumn(false);
+    }
+  };
+
   const renderAssessmentsView = () => (
     <>
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -2119,6 +2236,27 @@ function ClassRecordContent() {
 
           <button
             type="button"
+            disabled={!selectedSection || assessmentColumns.length === 0}
+            onClick={() => setIsEditingColumns((prev) => !prev)}
+            title={
+              assessmentColumns.length === 0
+                ? 'No activity columns to edit'
+                : isEditingColumns
+                  ? 'Finish editing columns'
+                  : 'Edit or delete activity columns'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-2xl border px-3.5 py-2.5 text-xs sm:text-sm font-bold shadow-2xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+              isEditingColumns
+                ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 ring-2 ring-rose-100'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+            }`}
+          >
+            <Icon type={isEditingColumns ? 'check' : 'edit'} className="h-4 w-4" />
+            <span>{isEditingColumns ? 'Done' : 'Edit'}</span>
+          </button>
+
+          <button
+            type="button"
             disabled={!selectedSection}
             onClick={handleOpenAddActivityModal}
             className="inline-flex items-center gap-1.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
@@ -2128,6 +2266,21 @@ function ClassRecordContent() {
           </button>
         </div>
       </div>
+
+      {isEditingColumns && assessmentColumns.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50/70 px-4 py-2.5 text-xs font-bold text-rose-800">
+          <span>
+            Column Edit Mode: click <strong>Delete</strong> on any activity column header below to remove that column and recalculate grades.
+          </span>
+          <button
+            type="button"
+            onClick={() => setIsEditingColumns(false)}
+            className="rounded-xl border border-rose-200 bg-white px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+      )}
 
       {/* Spreadsheet Container */}
       <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
@@ -2142,15 +2295,48 @@ function ClassRecordContent() {
                   Learner Full Name
                 </th>
                 {assessmentColumns.map((col) => (
-                  <th key={col.id} className="px-4 py-3.5 text-center min-w-[120px]">
+                  <th key={col.id} className="px-4 py-3.5 text-center min-w-[130px]">
                     <span className="block font-bold text-slate-800">{col.title}</span>
                     <span className="block text-[10px] font-semibold text-slate-400 normal-case">
                       Max: {col.maxScore ?? 100} pts
                     </span>
-                    {col.type && (
-                      <span className="mt-0.5 inline-block rounded-md bg-indigo-50 px-1.5 py-0.2 text-[9px] font-bold uppercase tracking-wider text-indigo-600">
-                        {col.type}
-                      </span>
+                    <div className="mt-0.5 flex flex-wrap items-center justify-center gap-1">
+                      {col.type && (
+                        <span
+                          className={`inline-block rounded-md px-1.5 py-0.2 text-[9px] font-bold uppercase tracking-wider ${
+                            String(col.type).toLowerCase() === 'live game'
+                              ? 'bg-violet-50 text-violet-700 border border-violet-200/70'
+                              : 'bg-indigo-50 text-indigo-600'
+                          }`}
+                        >
+                          {col.type}
+                        </span>
+                      )}
+                      {col.liveGameId && (
+                        <Link
+                          href={`/live-class-activities?session=${col.liveGameId}`}
+                          title={`Linked Live Game Session #${col.liveGameId}`}
+                          className="inline-block rounded-md bg-slate-100 hover:bg-slate-200 px-1.5 py-0.2 text-[9px] font-bold normal-case tracking-normal text-slate-600 transition"
+                        >
+                          #{col.liveGameId}
+                        </Link>
+                      )}
+                    </div>
+                    {isEditingColumns && (
+                      <div className="mt-2 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteColumnError(null);
+                            setDeleteColumnTarget(col);
+                          }}
+                          title={`Delete column "${col.title}"`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-600 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-rose-600 hover:text-white transition cursor-pointer shadow-2xs"
+                        >
+                          <Icon type="trash" className="h-3 w-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     )}
                   </th>
                 ))}
@@ -2339,6 +2525,63 @@ function ClassRecordContent() {
                 })
               )}
             </tbody>
+            {assessmentColumns.length > 0 && (selectedSection?.students?.length ?? 0) > 0 && (
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50/90 text-xs font-bold text-slate-700">
+                  <td className="sticky left-0 bg-slate-50 px-4 py-3 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)] text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Summary
+                  </td>
+                  <td className="sticky left-28 bg-slate-50 px-4 py-3 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)] font-extrabold text-slate-700">
+                    Activity Average
+                  </td>
+                  {assessmentColumns.map((col) => {
+                    const maxPts = col.maxScore ?? 100;
+                    const scoredEntries = (selectedSection?.students ?? [])
+                      .map((s) => s.assessments.find((a) => a.id === col.id))
+                      .filter(
+                        (a): a is AssessmentCell =>
+                          a !== undefined &&
+                          a.score !== undefined &&
+                          a.score !== null &&
+                          Number.isFinite(Number(a.score))
+                      );
+                    const totalEarned = scoredEntries.reduce((acc, a) => acc + Number(a.score), 0);
+                    const avgPct =
+                      scoredEntries.length > 0 && maxPts > 0
+                        ? Number(((totalEarned / (scoredEntries.length * maxPts)) * 100).toFixed(1))
+                        : null;
+                    const avgPts =
+                      scoredEntries.length > 0
+                        ? Number((totalEarned / scoredEntries.length).toFixed(1))
+                        : null;
+
+                    return (
+                      <td key={`avg-${col.id}`} className="px-3 py-3 text-center">
+                        {avgPct !== null ? (
+                          <div>
+                            <span className="font-mono font-extrabold text-indigo-700">
+                              {avgPct}%
+                            </span>
+                            <span className="block text-[10px] font-semibold text-slate-400">
+                              {avgPts}/{maxPts} ({scoredEntries.length} graded)
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="px-4 py-3 text-center font-mono font-extrabold text-indigo-700">
+                    {classGradeAverage > 0 ? `${classGradeAverage}%` : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-center text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Section Avg
+                  </td>
+                  <td className="px-4 py-3" />
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>
@@ -2643,6 +2886,90 @@ function ClassRecordContent() {
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* Delete Assessment Column Confirmation Modal */}
+        {deleteColumnTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-column-dialog-title"
+            onClick={() => {
+              if (!isDeletingColumn) {
+                setDeleteColumnTarget(null);
+                setDeleteColumnError(null);
+              }
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-slate-100"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                    <Icon type="trash" className="h-4 w-4" />
+                  </div>
+                  <h3 id="delete-column-dialog-title" className="text-lg font-black text-slate-900">
+                    Delete Activity Column
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDeletingColumn}
+                  onClick={() => {
+                    setDeleteColumnTarget(null);
+                    setDeleteColumnError(null);
+                  }}
+                  className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer disabled:opacity-50"
+                >
+                  <Icon type="x" className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="py-5 space-y-3">
+                {deleteColumnError && (
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700">
+                    {deleteColumnError}
+                  </div>
+                )}
+
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Are you sure you want to delete{' '}
+                  <strong className="text-slate-900">{deleteColumnTarget.title}</strong> (Max:{' '}
+                  {deleteColumnTarget.maxScore ?? 100} pts) from{' '}
+                  <span className="font-bold text-indigo-600">{selectedSection?.name}</span>?
+                </p>
+                <p className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                  All recorded learner scores in this column will be permanently removed, and learner averages and summary cards will be recalculated automatically.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  disabled={isDeletingColumn}
+                  onClick={() => {
+                    setDeleteColumnTarget(null);
+                    setDeleteColumnError(null);
+                  }}
+                  className="rounded-2xl border border-slate-200 px-5 py-2.5 text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingColumn}
+                  onClick={handleConfirmDeleteColumn}
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm shadow-rose-600/20 transition cursor-pointer disabled:opacity-60"
+                >
+                  <Icon type="trash" className="h-4 w-4" />
+                  <span>{isDeletingColumn ? 'Deleting...' : 'Delete Column'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

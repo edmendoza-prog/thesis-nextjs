@@ -4,6 +4,25 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import PaloseboRaceGame from "./PaloseboRaceGame";
 import TugOfWarGame from "./TugOfWarGame";
+import {
+  DEFAULT_TEAM_PRESETS,
+  MIN_TEAMS,
+  MAX_TEAMS,
+  addTeam,
+  autoAssignRandomly,
+  balanceTeamSizes,
+  createDefaultTeams,
+  moveStudentToTeam,
+  normalizeTeamsConfig,
+  pruneRemovedRosterStudents,
+  recolorTeam,
+  removeTeam,
+  renameTeam,
+  setTeamCount,
+  validateTeamSetup,
+  type GameTeamAssignment,
+  type ParticipationMode,
+} from "@/lib/liveGameTeams";
 
 // Types
 export interface TriviaQuestion {
@@ -17,6 +36,14 @@ export interface TeamChallenger {
   name: string;
   color: string;
   climberImage?: string;
+}
+
+export interface GameParticipant {
+  id: number;
+  name: string;
+  studentNumber?: string;
+  avatarSeed?: string;
+  teamId?: string | null;
 }
 
 export interface QuestionSet {
@@ -35,15 +62,56 @@ export interface QuestionSet {
   winningScore?: number;
   teamCount?: number;
   teams?: TeamChallenger[];
+  pendingGameId?: number;
+  classId?: number;
+  sectionLabel?: string;
+  participants?: GameParticipant[];
+  participationMode?: ParticipationMode;
+  teamAssignments?: GameTeamAssignment[];
+  gameStatus?: "draft" | "active" | null;
+  isGameLocked?: boolean;
 }
 
-const DEFAULT_CONFIG_TEAMS: TeamChallenger[] = [
-  { id: "team-1", name: "Team Tamaraw", color: "#ef4444", climberImage: "/images/climber_red.png" },
-  { id: "team-2", name: "Team Agila", color: "#3b82f6", climberImage: "/images/climber_blue.png" },
-  { id: "team-3", name: "Team Tarsier", color: "#10b981", climberImage: "/images/climber_green.png" },
-  { id: "team-4", name: "Team Haribon", color: "#f59e0b", climberImage: "/images/climber_yellow.png" },
-  { id: "team-5", name: "Team Pawikan", color: "#8b5cf6", climberImage: "/images/climber_purple.png" },
-  { id: "team-6", name: "Team Kalabaw", color: "#ec4899", climberImage: "/images/climber_red.png" },
+interface RosterSectionOption {
+  id: number;
+  className: string;
+  sectionName: string;
+  label: string;
+}
+
+interface RosterStudentRow {
+  id: number;
+  name: string;
+  email: string;
+  studentNumber: string;
+  avatarSeed: string;
+  attendanceStatus: string;
+  isPresent: boolean;
+}
+
+function getLocalTodayDateString(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+const DEFAULT_CONFIG_TEAMS: TeamChallenger[] = DEFAULT_TEAM_PRESETS.map((p, idx) => ({
+  id: `team-${idx + 1}`,
+  name: p.name,
+  color: p.color,
+}));
+
+const TEAM_COLOR_SWATCHES = [
+  "#ef4444",
+  "#3b82f6",
+  "#10b981",
+  "#f59e0b",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#f97316",
 ];
 
 export interface GameActivityOption {
@@ -144,9 +212,9 @@ function SvgIcon({
     case "image":
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-          <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
-          <circle cx="9" cy="9" r="2"/>
-          <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+          <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+          <circle cx="9" cy="9" r="2" />
+          <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
         </svg>
       );
     case "paperclip":
@@ -271,6 +339,64 @@ function SvgIcon({
           <line x1="4" x2="20" y1="12" y2="12" />
           <line x1="4" x2="20" y1="6" y2="6" />
           <line x1="4" x2="20" y1="18" y2="18" />
+        </svg>
+      );
+    case "user-plus":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <line x1="19" y1="8" x2="19" y2="14" />
+          <line x1="22" y1="11" x2="16" y2="11" />
+        </svg>
+      );
+    case "users":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    case "calendar":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+        </svg>
+      );
+    case "shuffle":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <polyline points="16 3 21 3 21 8" />
+          <line x1="4" y1="20" x2="21" y2="3" />
+          <polyline points="21 16 21 21 16 21" />
+          <line x1="15" y1="15" x2="21" y2="21" />
+          <line x1="4" y1="4" x2="9" y2="9" />
+        </svg>
+      );
+    case "scale":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+          <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+          <path d="M7 21h10" />
+          <path d="M12 3v18" />
+          <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />
+        </svg>
+      );
+    case "grip":
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
+          <circle cx="9" cy="6" r="1.5" />
+          <circle cx="15" cy="6" r="1.5" />
+          <circle cx="9" cy="12" r="1.5" />
+          <circle cx="15" cy="12" r="1.5" />
+          <circle cx="9" cy="18" r="1.5" />
+          <circle cx="15" cy="18" r="1.5" />
         </svg>
       );
     default:
@@ -562,6 +688,510 @@ export default function LiveClassActivitiesPage() {
   // Getting started tutorial modal
   const [showTutorialModal, setShowTutorialModal] = useState(false);
 
+  // "Add students for this game" Modal State
+  const [isAddStudentModalOpen, setIsAddStudentModalOpen] = useState(false);
+  const [rosterSections, setRosterSections] = useState<RosterSectionOption[]>([]);
+  const [rosterSelectedClassId, setRosterSelectedClassId] = useState<number>(0);
+  const [rosterStudents, setRosterStudents] = useState<RosterStudentRow[]>([]);
+  const [rosterPresentCount, setRosterPresentCount] = useState<number>(0);
+  const [rosterTotalCount, setRosterTotalCount] = useState<number>(0);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<number>>(new Set());
+  const [isLoadingRoster, setIsLoadingRoster] = useState<boolean>(false);
+  const [isSavingRoster, setIsSavingRoster] = useState<boolean>(false);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const selectAllPresentRef = useRef<HTMLInputElement>(null);
+
+  // Group & Team Management State (Section 1b)
+  const [participationMode, setParticipationMode] = useState<ParticipationMode>("teams");
+  const [teamAssignments, setTeamAssignments] = useState<GameTeamAssignment[]>(() =>
+    createDefaultTeams(2)
+  );
+  const [isTeamsDirty, setIsTeamsDirty] = useState<boolean>(false);
+  const [isSavingTeams, setIsSavingTeams] = useState<boolean>(false);
+  const [teamSetupError, setTeamSetupError] = useState<string | null>(null);
+  const [draggedStudentId, setDraggedStudentId] = useState<number | null>(null);
+  const [dragOverZone, setDragOverZone] = useState<string | null>(null);
+  const isGameLocked = Boolean(activeSet?.isGameLocked || activeSet?.gameStatus === "active");
+
+  const activeParticipantIds = useMemo(
+    () => (activeSet?.participants ?? []).map((p) => p.id),
+    [activeSet?.participants]
+  );
+
+  const participantById = useMemo(() => {
+    const m = new Map<number, GameParticipant>();
+    (activeSet?.participants ?? []).forEach((p) => m.set(p.id, p));
+    return m;
+  }, [activeSet?.participants]);
+
+  const teamValidation = useMemo(
+    () => validateTeamSetup(participationMode, teamAssignments, activeParticipantIds),
+    [participationMode, teamAssignments, activeParticipantIds]
+  );
+
+  const presentRosterStudents = useMemo(
+    () => rosterStudents.filter((s) => s.isPresent),
+    [rosterStudents]
+  );
+
+  useEffect(() => {
+    if (!selectAllPresentRef.current) return;
+    const totalPresent = presentRosterStudents.length;
+    const selectedPresent = presentRosterStudents.filter((s) => selectedStudentIds.has(s.id)).length;
+    selectAllPresentRef.current.indeterminate =
+      totalPresent > 0 && selectedPresent > 0 && selectedPresent < totalPresent;
+  }, [presentRosterStudents, selectedStudentIds]);
+
+  const getPreferredTeacherSectionId = (): number => {
+    if (activeSet?.classId && activeSet.classId > 0) return activeSet.classId;
+    try {
+      const stored = localStorage.getItem("teacher_current_section_id");
+      if (stored && Number(stored) > 0) return Number(stored);
+    } catch {
+      // ignore
+    }
+    return 0;
+  };
+
+  const fetchRosterForSection = async (opts?: { classId?: number; setObj?: QuestionSet | null }) => {
+    const targetSet = opts?.setObj ?? activeSet;
+    setIsLoadingRoster(true);
+    setRosterError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("date", getLocalTodayDateString());
+      if (opts?.classId && opts.classId > 0) {
+        params.set("classId", String(opts.classId));
+      } else {
+        const pref = getPreferredTeacherSectionId();
+        if (pref > 0) params.set("preferredClassId", String(pref));
+      }
+      if (targetSet?.pendingGameId) {
+        params.set("gameId", String(targetSet.pendingGameId));
+      }
+      if (targetSet?.id) {
+        params.set("setId", targetSet.id);
+      }
+
+      const res = await fetch(`/api/teacher/live-games/roster?${params.toString()}`, {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setRosterError(data.error || "Unable to load section attendance.");
+        return;
+      }
+
+      const sections: RosterSectionOption[] = Array.isArray(data.sections) ? data.sections : [];
+      const students: RosterStudentRow[] = Array.isArray(data.students) ? data.students : [];
+      const resolvedClassId = Number(data.selectedClassId ?? 0);
+
+      setRosterSections(sections);
+      setRosterSelectedClassId(resolvedClassId);
+      setRosterStudents(students);
+      setRosterPresentCount(Number(data.presentCount ?? students.filter((s) => s.isPresent).length));
+      setRosterTotalCount(Number(data.totalCount ?? students.length));
+
+      if (resolvedClassId > 0) {
+        try {
+          localStorage.setItem("teacher_current_section_id", String(resolvedClassId));
+        } catch {
+          // ignore
+        }
+      }
+
+      const presentSet = new Set(students.filter((s) => s.isPresent).map((s) => s.id));
+      if (data.roster?.hasSavedRoster && Array.isArray(data.roster.participantIds)) {
+        const savedValid = (data.roster.participantIds as number[])
+          .map((id) => Number(id))
+          .filter((id) => presentSet.has(id));
+        setSelectedStudentIds(new Set(savedValid));
+      } else {
+        // Default: all present students pre-selected
+        setSelectedStudentIds(presentSet);
+      }
+    } catch {
+      setRosterError("Network error while loading section attendance.");
+    } finally {
+      setIsLoadingRoster(false);
+    }
+  };
+
+  // Hydrate saved draft game roster from DB when opening a set in Editor
+  useEffect(() => {
+    if (currentView !== "editor" || !activeSet?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams();
+        params.set("date", getLocalTodayDateString());
+        params.set("setId", activeSet.id);
+        if (activeSet.pendingGameId) params.set("gameId", String(activeSet.pendingGameId));
+        const pref = getPreferredTeacherSectionId();
+        if (pref > 0) params.set("preferredClassId", String(pref));
+
+        const res = await fetch(`/api/teacher/live-games/roster?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (cancelled || !res.ok) return;
+        if (data.roster?.gameId && Array.isArray(data.roster.participants)) {
+          const matchedSec = (data.sections as RosterSectionOption[] | undefined)?.find(
+            (s) => s.id === Number(data.roster.classId)
+          );
+          const hydratedMode: ParticipationMode =
+            data.roster.participationMode === "individual" ? "individual" : "teams";
+          const hydratedIds = (data.roster.participants as GameParticipant[]).map((p) => Number(p.id));
+          const hydratedTeams = normalizeTeamsConfig(data.roster.teams, hydratedIds);
+          const locked = Boolean(data.roster.isLocked || data.roster.status === "active");
+
+          setParticipationMode(hydratedMode);
+          setTeamAssignments(hydratedTeams);
+          setIsTeamsDirty(false);
+
+          setActiveSet((prev) =>
+            prev && prev.id === activeSet.id
+              ? {
+                  ...prev,
+                  pendingGameId: Number(data.roster.gameId),
+                  classId: Number(data.roster.classId || prev.classId || 0) || undefined,
+                  sectionLabel: matchedSec?.label || prev.sectionLabel,
+                  participants: data.roster.participants,
+                  participationMode: hydratedMode,
+                  teamAssignments: hydratedTeams,
+                  gameStatus: data.roster.status ?? "draft",
+                  isGameLocked: locked,
+                }
+              : prev
+          );
+        }
+      } catch {
+        // ignore background hydration failure
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView, activeSet?.id]);
+
+  const handleOpenAddStudentsModal = (e?: React.MouseEvent) => {
+    if (e) {
+      lastFocusedTriggerRef.current = e.currentTarget as HTMLElement;
+    }
+    setIsAddStudentModalOpen(true);
+    fetchRosterForSection({ setObj: activeSet });
+  };
+
+  const handleCloseAddStudentsModal = () => {
+    if (isSavingRoster) return;
+    setIsAddStudentModalOpen(false);
+    setRosterError(null);
+    if (lastFocusedTriggerRef.current) {
+      lastFocusedTriggerRef.current.focus();
+    }
+  };
+
+  const handleChangeRosterSection = (nextClassId: number) => {
+    setRosterSelectedClassId(nextClassId);
+    try {
+      localStorage.setItem("teacher_current_section_id", String(nextClassId));
+    } catch {
+      // ignore
+    }
+    fetchRosterForSection({ classId: nextClassId, setObj: activeSet });
+  };
+
+  const handleToggleStudentCheckbox = (studentId: number, isPresent: boolean) => {
+    if (!isPresent) return;
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllPresent = () => {
+    const allPresentIds = presentRosterStudents.map((s) => s.id);
+    const allSelected =
+      allPresentIds.length > 0 && allPresentIds.every((id) => selectedStudentIds.has(id));
+    if (allSelected) {
+      setSelectedStudentIds(new Set());
+    } else {
+      setSelectedStudentIds(new Set(allPresentIds));
+    }
+  };
+
+  const handleSaveGameRoster = async () => {
+    if (!activeSet || !rosterSelectedClassId || selectedStudentIds.size === 0 || isSavingRoster) {
+      return;
+    }
+    setIsSavingRoster(true);
+    setRosterError(null);
+    try {
+      const res = await fetch("/api/teacher/live-games/roster", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          classId: rosterSelectedClassId,
+          studentIds: Array.from(selectedStudentIds),
+          date: getLocalTodayDateString(),
+          gameId: activeSet.pendingGameId,
+          setId: activeSet.id,
+          setTitle: activeSet.title || "Untitled Set",
+          gameType: activeGameMode === "palosebo" ? "race" : "team",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setRosterError(data.error || "Failed to save participants for this game.");
+        return;
+      }
+
+      const savedParticipants: GameParticipant[] = Array.isArray(data.participants)
+        ? data.participants
+        : [];
+      const savedMode: ParticipationMode =
+        data.participationMode === "individual" ? "individual" : "teams";
+      const savedTeams = normalizeTeamsConfig(
+        data.teams,
+        savedParticipants.map((p) => p.id)
+      );
+
+      setParticipationMode(savedMode);
+      setTeamAssignments(savedTeams);
+      setIsTeamsDirty(false);
+      setTeamSetupError(null);
+
+      const updatedFields: Partial<QuestionSet> = {
+        pendingGameId: Number(data.gameId),
+        classId: Number(data.classId),
+        sectionLabel: String(data.sectionLabel || ""),
+        participants: savedParticipants,
+        participationMode: savedMode,
+        teamAssignments: savedTeams,
+        gameStatus: "draft",
+        isGameLocked: false,
+      };
+
+      setActiveSet((prev) => (prev ? { ...prev, ...updatedFields } : null));
+      setQuestionSets((prev) =>
+        prev.map((s) => (s.id === activeSet.id ? { ...s, ...updatedFields } : s))
+      );
+
+      try {
+        localStorage.setItem("teacher_current_section_id", String(data.classId));
+      } catch {
+        // ignore
+      }
+
+      setIsAddStudentModalOpen(false);
+      triggerToast(
+        `Added ${savedParticipants.length} ${savedParticipants.length === 1 ? "student" : "students"} for this game`
+      );
+    } catch {
+      setRosterError("Network error while saving participants.");
+    } finally {
+      setIsSavingRoster(false);
+    }
+  };
+
+  // Group & Team Management Handlers (Section 1b)
+  const syncTeamsDraftToSetState = (
+    nextMode: ParticipationMode,
+    nextTeams: GameTeamAssignment[],
+    dirty = true
+  ) => {
+    setParticipationMode(nextMode);
+    setTeamAssignments(nextTeams);
+    setIsTeamsDirty(dirty);
+    setTeamSetupError(null);
+    setActiveSet((prev) =>
+      prev
+        ? {
+            ...prev,
+            participationMode: nextMode,
+            teamAssignments: nextTeams,
+            teamCount: nextTeams.length,
+            teams: nextTeams.map((t) => ({ id: t.id, name: t.name, color: t.color })),
+          }
+        : null
+    );
+  };
+
+  const handleModeSwitch = (nextMode: ParticipationMode) => {
+    if (isGameLocked) return;
+    syncTeamsDraftToSetState(nextMode, teamAssignments);
+  };
+
+  const handleChangeTeamCountSelector = (count: number) => {
+    if (isGameLocked) return;
+    const next = setTeamCount(teamAssignments, count);
+    syncTeamsDraftToSetState(participationMode, next);
+  };
+
+  const handleAddTeamCard = () => {
+    if (isGameLocked || teamAssignments.length >= MAX_TEAMS) return;
+    const next = addTeam(teamAssignments);
+    syncTeamsDraftToSetState(participationMode, next);
+  };
+
+  const handleRemoveTeamCard = (teamId: string) => {
+    if (isGameLocked || teamAssignments.length <= MIN_TEAMS) return;
+    const next = removeTeam(teamAssignments, teamId);
+    syncTeamsDraftToSetState(participationMode, next);
+  };
+
+  const handleRenameTeamCard = (teamId: string, name: string) => {
+    if (isGameLocked) return;
+    const next = renameTeam(teamAssignments, teamId, name);
+    syncTeamsDraftToSetState(participationMode, next);
+  };
+
+  const handleRecolorTeamCard = (teamId: string, color: string) => {
+    if (isGameLocked) return;
+    const next = recolorTeam(teamAssignments, teamId, color);
+    syncTeamsDraftToSetState(participationMode, next);
+  };
+
+  const handleAutoAssignRandomly = () => {
+    if (isGameLocked || activeParticipantIds.length === 0) return;
+    const next = autoAssignRandomly(teamAssignments, activeParticipantIds);
+    syncTeamsDraftToSetState("teams", next);
+  };
+
+  const handleBalanceTeamSizes = () => {
+    if (isGameLocked || activeParticipantIds.length === 0) return;
+    const next = balanceTeamSizes(teamAssignments, activeParticipantIds);
+    syncTeamsDraftToSetState("teams", next);
+  };
+
+  const handleMoveStudentTeam = (studentId: number, targetTeamId: string | null) => {
+    if (isGameLocked) return;
+    const next = moveStudentToTeam(teamAssignments, studentId, targetTeamId);
+    syncTeamsDraftToSetState(participationMode, next);
+  };
+
+  const handleRemoveStudentFromRoster = async (studentId: number) => {
+    if (!activeSet || isGameLocked || isSavingTeams) return;
+    const nextTeams = pruneRemovedRosterStudents(
+      teamAssignments,
+      activeParticipantIds.filter((id) => id !== studentId)
+    );
+    setIsSavingTeams(true);
+    setTeamSetupError(null);
+    try {
+      const res = await fetch("/api/teacher/live-games/roster", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: activeSet.pendingGameId,
+          setId: activeSet.id,
+          setTitle: activeSet.title,
+          participationMode,
+          teams: nextTeams,
+          removeStudentId: studentId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setTeamSetupError(data.error || "Unable to remove student from roster.");
+        return;
+      }
+      const updatedParticipants: GameParticipant[] = Array.isArray(data.participants)
+        ? data.participants
+        : [];
+      const savedTeams = normalizeTeamsConfig(
+        data.teams,
+        updatedParticipants.map((p) => p.id)
+      );
+      setTeamAssignments(savedTeams);
+      setIsTeamsDirty(false);
+      const updatedFields: Partial<QuestionSet> = {
+        pendingGameId: Number(data.gameId),
+        participants: updatedParticipants,
+        participationMode,
+        teamAssignments: savedTeams,
+      };
+      setActiveSet((prev) => (prev ? { ...prev, ...updatedFields } : null));
+      setQuestionSets((prev) =>
+        prev.map((s) => (s.id === activeSet.id ? { ...s, ...updatedFields } : s))
+      );
+      triggerToast("Student removed from game roster and team");
+    } catch {
+      setTeamSetupError("Network error while removing student.");
+    } finally {
+      setIsSavingTeams(false);
+    }
+  };
+
+  const handleSaveTeamsSetup = async (silent = false): Promise<boolean> => {
+    if (!activeSet || isGameLocked) return true;
+    if (!activeSet.pendingGameId && activeParticipantIds.length === 0) return true;
+    setIsSavingTeams(true);
+    setTeamSetupError(null);
+    try {
+      const res = await fetch("/api/teacher/live-games/roster", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: activeSet.pendingGameId,
+          setId: activeSet.id,
+          setTitle: activeSet.title,
+          participationMode,
+          teams: teamAssignments,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 409) {
+          setActiveSet((prev) => (prev ? { ...prev, gameStatus: "active", isGameLocked: true } : null));
+        }
+        setTeamSetupError(data.error || "Failed to save teams.");
+        return false;
+      }
+
+      const savedParticipants: GameParticipant[] = Array.isArray(data.participants)
+        ? data.participants
+        : activeSet.participants ?? [];
+      const savedMode: ParticipationMode =
+        data.participationMode === "individual" ? "individual" : "teams";
+      const savedTeams = normalizeTeamsConfig(
+        data.teams,
+        savedParticipants.map((p) => p.id)
+      );
+
+      setParticipationMode(savedMode);
+      setTeamAssignments(savedTeams);
+      setIsTeamsDirty(false);
+
+      const updatedFields: Partial<QuestionSet> = {
+        pendingGameId: Number(data.gameId),
+        participants: savedParticipants,
+        participationMode: savedMode,
+        teamAssignments: savedTeams,
+        teamCount: savedTeams.length,
+        teams: savedTeams.map((t) => ({ id: t.id, name: t.name, color: t.color })),
+      };
+      setActiveSet((prev) => (prev ? { ...prev, ...updatedFields } : null));
+      setQuestionSets((prev) =>
+        prev.map((s) => (s.id === activeSet.id ? { ...s, ...updatedFields } : s))
+      );
+
+      if (!silent) {
+        triggerToast(
+          savedMode === "teams" ? "Teams saved!" : "Individual mode setup saved!"
+        );
+      }
+      return true;
+    } catch {
+      setTeamSetupError("Network error while saving teams.");
+      return false;
+    } finally {
+      setIsSavingTeams(false);
+    }
+  };
+
   // Filtered game activities for Game Center picker
   const visibleGameActivities = useMemo(() => {
     const q = gameActivitySearch.trim().toLowerCase();
@@ -574,21 +1204,62 @@ export default function LiveClassActivitiesPage() {
     );
   }, [gameActivitySearch]);
 
-  // Load from localStorage on mount
+  // Load from localStorage & sessionStorage on mount (survives page refresh)
   useEffect(() => {
+    let loadedSets: QuestionSet[] = [];
     try {
       const stored = localStorage.getItem("golearning_question_sets");
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
+          loadedSets = parsed;
           setQuestionSets(parsed);
         }
       }
     } catch {
       // Use fallback
     }
+
+    try {
+      const editorSession = sessionStorage.getItem("golearning_active_editor_state");
+      if (editorSession) {
+        const parsedEditor = JSON.parse(editorSession);
+        if (parsedEditor?.view === "editor" && parsedEditor?.activeSet?.id) {
+          const fromSaved = loadedSets.find((s) => s.id === parsedEditor.activeSet.id);
+          const restoredSet: QuestionSet = fromSaved || parsedEditor.activeSet;
+          setActiveSet(restoredSet);
+          setParticipationMode(restoredSet.participationMode || "teams");
+          setTeamAssignments(
+            restoredSet.teamAssignments && restoredSet.teamAssignments.length >= MIN_TEAMS
+              ? restoredSet.teamAssignments
+              : createDefaultTeams(2)
+          );
+          setCurrentView("editor");
+        }
+      }
+    } catch {
+      // ignore
+    }
+
     setHasLoadedInitial(true);
   }, []);
+
+  // Persist active editor view to sessionStorage so refreshing on the set page restores it cleanly
+  useEffect(() => {
+    if (!hasLoadedInitial) return;
+    try {
+      if (currentView === "editor" && activeSet) {
+        sessionStorage.setItem(
+          "golearning_active_editor_state",
+          JSON.stringify({ view: "editor", activeSet })
+        );
+      } else if (currentView === "my-sets") {
+        sessionStorage.removeItem("golearning_active_editor_state");
+      }
+    } catch {
+      // ignore
+    }
+  }, [currentView, activeSet, hasLoadedInitial]);
 
   // Save to localStorage when sets change (after initial load)
   useEffect(() => {
@@ -646,6 +1317,7 @@ export default function LiveClassActivitiesPage() {
   const handleContinueToQuestions = () => {
     if (!setTitleInput.trim()) return;
 
+    const defaultTeams = createDefaultTeams(2);
     const newSet: QuestionSet = {
       id: `set-${Date.now()}`,
       title: setTitleInput.trim(),
@@ -660,33 +1332,52 @@ export default function LiveClassActivitiesPage() {
       questions: [],
       gameMode: "palosebo",
       winningScore: 5,
-      teamCount: 3,
-      teams: DEFAULT_CONFIG_TEAMS.slice(0, 3),
+      teamCount: 2,
+      teams: DEFAULT_CONFIG_TEAMS.slice(0, 2),
+      participationMode: "teams",
+      teamAssignments: defaultTeams,
+      gameStatus: null,
+      isGameLocked: false,
     };
 
     setActiveSet(newSet);
     setActiveGameMode("palosebo");
     setActiveTargetScore(5);
-    setActiveTeamCount(3);
-    setActiveTeams(DEFAULT_CONFIG_TEAMS.slice(0, 3));
+    setActiveTeamCount(2);
+    setActiveTeams(DEFAULT_CONFIG_TEAMS.slice(0, 2));
+    setParticipationMode("teams");
+    setTeamAssignments(defaultTeams);
+    setIsTeamsDirty(false);
+    setTeamSetupError(null);
     setIsQuestionBankOpen(true); // Open question bank for quick entry
     setCurrentView("editor");
   };
 
   // Handler: Edit an existing set
   const handleEditSet = (set: QuestionSet) => {
+    const initialMode = set.participationMode || "teams";
+    const initialTeams =
+      set.teamAssignments && set.teamAssignments.length >= MIN_TEAMS
+        ? set.teamAssignments
+        : createDefaultTeams(set.teamCount || 2);
     setActiveSet({ ...set, questions: [...set.questions] });
     setActiveGameMode(set.gameMode || "palosebo");
     setActiveTargetScore(set.winningScore || 5);
-    setActiveTeamCount(set.teamCount || (set.teams?.length || 3));
-    setActiveTeams(set.teams && set.teams.length >= 2 ? set.teams : DEFAULT_CONFIG_TEAMS.slice(0, 3));
+    setActiveTeamCount(initialTeams.length);
+    setActiveTeams(
+      initialTeams.map((t) => ({ id: t.id, name: t.name, color: t.color }))
+    );
+    setParticipationMode(initialMode);
+    setTeamAssignments(initialTeams);
+    setIsTeamsDirty(false);
+    setTeamSetupError(null);
     setIsQuestionBankOpen(set.questions.length === 0);
     setCurrentView("editor");
   };
 
-  // Handler: Set team count in Game Configurations
+  // Handler: Set team count in Game Configurations (2 to 8)
   const handleSetTeamCount = (count: number) => {
-    const clamped = Math.min(6, Math.max(2, count));
+    const clamped = Math.min(MAX_TEAMS, Math.max(MIN_TEAMS, count));
     setActiveTeamCount(clamped);
     setActiveTeams((prev) => {
       if (clamped > prev.length) {
@@ -710,14 +1401,28 @@ export default function LiveClassActivitiesPage() {
   };
 
   // Handler: Launch Live Game from Editor
-  const handleLaunchLiveGameFromEditor = () => {
+  const handleLaunchLiveGameFromEditor = async () => {
     if (!activeSet) return;
+    if (!teamValidation.canStartGame) {
+      const msg = `Assign all ${teamValidation.unassignedIds.length} unassigned ${
+        teamValidation.unassignedIds.length === 1 ? "student" : "students"
+      } to a team before starting the game.`;
+      setTeamSetupError(msg);
+      triggerToast(msg);
+      return;
+    }
+    if (isTeamsDirty && !isGameLocked && activeParticipantIds.length > 0) {
+      const ok = await handleSaveTeamsSetup(true);
+      if (!ok) return;
+    }
     setHostChoiceSet({
       ...activeSet,
       gameMode: activeGameMode,
       winningScore: activeTargetScore,
-      teamCount: activeTeamCount,
-      teams: activeTeams,
+      teamCount: teamAssignments.length,
+      teams: teamAssignments.map((t) => ({ id: t.id, name: t.name, color: t.color })),
+      participationMode,
+      teamAssignments,
     });
     setPickerSource("editor");
     setCurrentView("pick-game");
@@ -962,18 +1667,108 @@ export default function LiveClassActivitiesPage() {
   };
 
   // Handler: Launch Chosen Live Game
-  const handleLaunchChosenGame = (set: QuestionSet | null, gameType: "palosebo" | "tug") => {
+  const handleLaunchChosenGame = async (set: QuestionSet | null, gameType: "palosebo" | "tug") => {
     const targetSet = set || activeSet || questionSets[0];
     if (!targetSet) return;
+
+    let hydratedParticipants = targetSet.participants ?? [];
+    let hydratedGameId = targetSet.pendingGameId;
+    let hydratedClassId = targetSet.classId || getPreferredTeacherSectionId() || undefined;
+    let hydratedSectionLabel = targetSet.sectionLabel;
+    let hydratedMode: ParticipationMode = targetSet.participationMode || "teams";
+    let hydratedTeamAssignments: GameTeamAssignment[] =
+      targetSet.teamAssignments && targetSet.teamAssignments.length >= MIN_TEAMS
+        ? targetSet.teamAssignments
+        : createDefaultTeams(2);
+
+    try {
+      const params = new URLSearchParams();
+      params.set("date", getLocalTodayDateString());
+      params.set("setId", targetSet.id);
+      if (hydratedGameId) params.set("gameId", String(hydratedGameId));
+      if (hydratedClassId) params.set("preferredClassId", String(hydratedClassId));
+      const res = await fetch(`/api/teacher/live-games/roster?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.roster?.gameId) {
+          hydratedGameId = Number(data.roster.gameId);
+          hydratedClassId = Number(data.roster.classId || hydratedClassId || 0) || undefined;
+          hydratedParticipants = Array.isArray(data.roster.participants)
+            ? data.roster.participants
+            : hydratedParticipants;
+          hydratedMode =
+            data.roster.participationMode === "individual" ? "individual" : "teams";
+          hydratedTeamAssignments = normalizeTeamsConfig(
+            data.roster.teams,
+            hydratedParticipants.map((p) => p.id)
+          );
+        } else if (!hydratedClassId && data.selectedClassId) {
+          hydratedClassId = Number(data.selectedClassId);
+        }
+        if (data.selectedSection?.label && !hydratedSectionLabel) {
+          hydratedSectionLabel = String(data.selectedSection.label);
+        }
+      }
+    } catch {
+      // ignore fallback
+    }
+
+    const launchValidation = validateTeamSetup(
+      hydratedMode,
+      hydratedTeamAssignments,
+      hydratedParticipants.map((p) => p.id)
+    );
+    if (!launchValidation.canStartGame) {
+      const msg = `Cannot start game: ${launchValidation.unassignedIds.length} ${
+        launchValidation.unassignedIds.length === 1 ? "student is" : "students are"
+      } unassigned in Teams mode. Assign all students first.`;
+      triggerToast(msg);
+      handleEditSet({
+        ...targetSet,
+        pendingGameId: hydratedGameId,
+        classId: hydratedClassId,
+        sectionLabel: hydratedSectionLabel,
+        participants: hydratedParticipants,
+        participationMode: hydratedMode,
+        teamAssignments: hydratedTeamAssignments,
+      });
+      setTeamSetupError(msg);
+      return;
+    }
+
     setHostingSet({
       ...targetSet,
       gameMode: gameType,
       winningScore: targetSet.winningScore || activeTargetScore,
-      teamCount: targetSet.teamCount || activeTeamCount,
-      teams: targetSet.teams && targetSet.teams.length >= 2 ? targetSet.teams : activeTeams,
+      teamCount: hydratedTeamAssignments.length,
+      teams: hydratedTeamAssignments.map((t) => ({ id: t.id, name: t.name, color: t.color })),
+      pendingGameId: hydratedGameId,
+      classId: hydratedClassId,
+      sectionLabel: hydratedSectionLabel,
+      participants: hydratedParticipants,
+      participationMode: hydratedMode,
+      teamAssignments: hydratedTeamAssignments,
     });
     if (gameType === "palosebo") setShowPalosebo(true);
     else if (gameType === "tug") setShowTugOfWar(true);
+  };
+
+  // Clear pending draft gameId once a hosted game finishes so subsequent runs create a new session
+  const handleHostedGameFinished = (finishedGameId: number) => {
+    setActiveSet((prev) =>
+      prev && prev.pendingGameId === finishedGameId
+        ? { ...prev, pendingGameId: undefined, gameStatus: null, isGameLocked: false }
+        : prev
+    );
+    setQuestionSets((prev) =>
+      prev.map((s) =>
+        s.pendingGameId === finishedGameId
+          ? { ...s, pendingGameId: undefined, gameStatus: null, isGameLocked: false }
+          : s
+      )
+    );
   };
 
   // Handler: Close or End Live Game Arena and return back to "My Sets"
@@ -1085,7 +1880,7 @@ export default function LiveClassActivitiesPage() {
             /* Large Playful Empty-State Section (Zero Sets in Total) */
             <div className="flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-slate-200 bg-white px-6 py-14 text-center shadow-xs">
               <ClassroomEmptyStateIllustration className="w-72 h-56 sm:w-80 sm:h-64" />
-              
+
               <h2 className="mt-4 text-2xl sm:text-3xl font-extrabold text-slate-900">
                 You’ll need a question set to host!
               </h2>
@@ -1329,15 +2124,13 @@ export default function LiveClassActivitiesPage() {
                   <button
                     type="button"
                     onClick={() => setSetIsPublic(!setIsPublic)}
-                    className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
-                      setIsPublic ? "bg-[#06b6d4]" : "bg-slate-300"
-                    }`}
+                    className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${setIsPublic ? "bg-[#06b6d4]" : "bg-slate-300"
+                      }`}
                     aria-pressed={setIsPublic}
                   >
                     <span
-                      className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                        setIsPublic ? "translate-x-5" : "translate-x-0"
-                      }`}
+                      className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${setIsPublic ? "translate-x-5" : "translate-x-0"
+                        }`}
                     />
                   </button>
                 </div>
@@ -1401,11 +2194,10 @@ export default function LiveClassActivitiesPage() {
                   type="button"
                   disabled={!setTitleInput.trim()}
                   onClick={handleContinueToQuestions}
-                  className={`mt-5 w-full flex items-center justify-center gap-1.5 rounded-2xl py-3.5 text-sm font-extrabold transition-all ${
-                    !setTitleInput.trim()
-                      ? "bg-[#c6d0dc] text-white cursor-not-allowed"
-                      : "bg-violet-600 text-white shadow-[0_4px_0_0_#4c1d95] hover:bg-violet-700 active:translate-y-1 active:shadow-none cursor-pointer"
-                  }`}
+                  className={`mt-5 w-full flex items-center justify-center gap-1.5 rounded-2xl py-3.5 text-sm font-extrabold transition-all ${!setTitleInput.trim()
+                    ? "bg-[#c6d0dc] text-white cursor-not-allowed"
+                    : "bg-violet-600 text-white shadow-[0_4px_0_0_#4c1d95] hover:bg-violet-700 active:translate-y-1 active:shadow-none cursor-pointer"
+                    }`}
                 >
                   <span>Continue to Questions</span>
                   <span className="text-base font-bold">›</span>
@@ -1481,8 +2273,10 @@ export default function LiveClassActivitiesPage() {
 
           {/* 3. Two columns (the second drops below on mobile) */}
           <div className="flex flex-col lg:flex-row items-start gap-6">
-            {/* Left card: "Questions" */}
-            <div className="flex-1 w-full min-w-0 bg-white border border-[#E4E7F3] rounded-[12px] p-6 shadow-xs">
+            {/* Left column: "Questions" + "Group & Team Management" */}
+            <div className="flex-1 w-full min-w-0 space-y-6">
+              {/* Questions card */}
+              <div className="w-full bg-white border border-[#E4E7F3] rounded-[12px] p-6 shadow-xs">
               {/* Header with search field, "Show answers" toggle, and primary "Add questions" */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E4E7F3]">
                 <div className="flex items-center gap-2">
@@ -1515,6 +2309,23 @@ export default function LiveClassActivitiesPage() {
                   >
                     <SvgIcon name={showAllAnswers ? "eye-off" : "eye"} className="w-3.5 h-3.5 text-[#5E678F]" />
                     <span>{showAllAnswers ? "Hide answers" : "Show answers"}</span>
+                  </button>
+
+                  {/* Outlined Add student Button (between Show answers and Add questions) */}
+                  <button
+                    type="button"
+                    disabled={isGameLocked}
+                    onClick={(e) => handleOpenAddStudentsModal(e)}
+                    title={isGameLocked ? "Game is live — participants are locked" : "Add or edit students for this game"}
+                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#E4E7F3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1B2559] hover:bg-[#EEF0FA] disabled:opacity-55 disabled:cursor-not-allowed transition-colors cursor-pointer focus:ring-2 focus:ring-[#3D4DF2]/30 focus:outline-hidden"
+                  >
+                    <SvgIcon name="user-plus" className="w-3.5 h-3.5 text-[#5E678F]" />
+                    <span>Add student</span>
+                    {activeSet.participants && activeSet.participants.length > 0 && (
+                      <span className="ml-0.5 inline-flex items-center justify-center rounded-full bg-[#E6EAFF] px-1.5 py-0.2 text-[10px] font-bold text-[#3D4DF2]">
+                        {activeSet.participants.length}
+                      </span>
+                    )}
                   </button>
 
                   {/* Primary Add questions Button */}
@@ -1623,6 +2434,549 @@ export default function LiveClassActivitiesPage() {
                   )}
                 </div>
               )}
+              </div>
+
+              {/* ================================================================= */}
+              {/* GROUP & TEAM MANAGEMENT CARD (Shown once students are added)       */}
+              {/* ================================================================= */}
+              {activeSet.participants && activeSet.participants.length > 0 && (() => {
+                const unassignedStudents = teamValidation.unassignedIds
+                  .map((id) => participantById.get(id))
+                  .filter((p): p is GameParticipant => Boolean(p));
+
+                return (
+                  <section
+                    aria-label="Group and team management"
+                    className="w-full bg-white border border-[#E4E7F3] rounded-[12px] p-6 shadow-xs space-y-5"
+                  >
+                    {/* Header: Title, Mode Switcher, and Save teams Button */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E4E7F3]">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-lg font-bold text-[#1B2559]">
+                            Group &amp; Team Management
+                          </h2>
+                          <span className="text-xs font-semibold text-[#3D4DF2] bg-[#E6EAFF] px-2.5 py-0.5 rounded-[8px]">
+                            {activeSet.participants.length}{" "}
+                            {activeSet.participants.length === 1 ? "student" : "students"}
+                          </span>
+                          {activeSet.sectionLabel && (
+                            <span className="text-xs font-medium text-[#5E678F] bg-[#EEF0FA] px-2.5 py-0.5 rounded-[8px]">
+                              {activeSet.sectionLabel}
+                            </span>
+                          )}
+                          {isGameLocked && (
+                            <span className="inline-flex items-center gap-1 rounded-[8px] bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                              <SvgIcon name="lock" className="w-3 h-3" />
+                              <span>Live — Locked</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-[#5E678F]">
+                          {isGameLocked
+                            ? "This game is currently live. Mode, roster, and team assignments are locked."
+                            : "Play individually or organize present students into 2 to 8 teams before starting."}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {/* Individual vs Teams Mode Toggle */}
+                        <div
+                          role="group"
+                          aria-label="Participation mode"
+                          className="inline-flex rounded-[8px] bg-[#EEF0FA] p-1 border border-[#E4E7F3]"
+                        >
+                          <button
+                            type="button"
+                            disabled={isGameLocked}
+                            onClick={() => handleModeSwitch("individual")}
+                            aria-pressed={participationMode === "individual"}
+                            className={`rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed ${
+                              participationMode === "individual"
+                                ? "bg-white text-[#1B2559] shadow-xs"
+                                : "text-[#5E678F] hover:text-[#1B2559]"
+                            }`}
+                          >
+                            Individual
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isGameLocked}
+                            onClick={() => handleModeSwitch("teams")}
+                            aria-pressed={participationMode === "teams"}
+                            className={`rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed ${
+                              participationMode === "teams"
+                                ? "bg-white text-[#3D4DF2] shadow-xs"
+                                : "text-[#5E678F] hover:text-[#1B2559]"
+                            }`}
+                          >
+                            Teams
+                          </button>
+                        </div>
+
+                        {/* Save teams Button */}
+                        <button
+                          type="button"
+                          disabled={isGameLocked || isSavingTeams}
+                          onClick={() => handleSaveTeamsSetup(false)}
+                          className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] disabled:opacity-50 disabled:cursor-not-allowed px-4 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer shadow-xs focus:ring-2 focus:ring-[#3D4DF2]/40 focus:outline-hidden"
+                        >
+                          <SvgIcon name="check" className="w-3.5 h-3.5 text-white" />
+                          <span>{isSavingTeams ? "Saving..." : "Save teams"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {isTeamsDirty && !isGameLocked && (
+                      <div className="rounded-[8px] border border-[#E6EAFF] bg-[#EEF0FA]/60 px-3.5 py-2 text-xs font-medium text-[#3D4DF2] flex items-center justify-between gap-2">
+                        <span>You have unsaved team changes. Click &ldquo;Save teams&rdquo; to persist them.</span>
+                      </div>
+                    )}
+
+                    {teamSetupError && (
+                      <div className="rounded-[8px] border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                        {teamSetupError}
+                      </div>
+                    )}
+
+                    {/* MODE 1: INDIVIDUAL */}
+                    {participationMode === "individual" ? (
+                      <div className="space-y-3">
+                        <div className="rounded-[10px] border border-[#E4E7F3] bg-[#EEF0FA]/50 p-3.5 text-xs text-[#1B2559]">
+                          <strong>Individual mode:</strong> Each student plays and earns points on their own.
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {activeSet.participants.map((student) => (
+                            <div
+                              key={student.id}
+                              className="flex items-center justify-between gap-2 rounded-[8px] border border-[#E4E7F3] bg-white px-3 py-2 text-xs"
+                            >
+                              <span className="font-semibold text-[#1B2559] truncate">
+                                {student.name}
+                              </span>
+                              {!isGameLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveStudentFromRoster(student.id)}
+                                  title={`Remove ${student.name} from game`}
+                                  aria-label={`Remove ${student.name} from game`}
+                                  className="text-[#5E678F] hover:text-rose-600 p-1 rounded-[6px] hover:bg-rose-50 transition-colors cursor-pointer"
+                                >
+                                  <SvgIcon name="x" className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      /* MODE 2: TEAMS (2 to 8 teams) */
+                      <div className="space-y-4">
+                        {/* Teams Action Toolbar */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#E4E7F3] bg-[#EEF0FA]/50 p-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label
+                              htmlFor="team-count-select"
+                              className="text-xs font-semibold text-[#1B2559]"
+                            >
+                              Teams:
+                            </label>
+                            <select
+                              id="team-count-select"
+                              disabled={isGameLocked}
+                              value={teamAssignments.length}
+                              onChange={(e) =>
+                                handleChangeTeamCountSelector(Number(e.target.value))
+                              }
+                              className="rounded-[8px] border border-[#E4E7F3] bg-white px-2.5 py-1.5 text-xs font-bold text-[#1B2559] outline-none focus:border-[#3D4DF2] cursor-pointer disabled:opacity-60"
+                            >
+                              {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+                                <option key={n} value={n}>
+                                  {n} teams
+                                </option>
+                              ))}
+                            </select>
+
+                            <button
+                              type="button"
+                              disabled={isGameLocked || teamAssignments.length >= MAX_TEAMS}
+                              onClick={handleAddTeamCard}
+                              className="inline-flex items-center gap-1 rounded-[8px] border border-[#E4E7F3] bg-white hover:bg-[#EEF0FA] disabled:opacity-50 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-semibold text-[#1B2559] transition-colors cursor-pointer"
+                            >
+                              <SvgIcon name="plus" className="w-3.5 h-3.5 text-[#3D4DF2]" />
+                              <span>Add team</span>
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isGameLocked || activeParticipantIds.length === 0}
+                              onClick={handleAutoAssignRandomly}
+                              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#E4E7F3] bg-white hover:bg-[#EEF0FA] disabled:opacity-50 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-[#1B2559] transition-colors cursor-pointer"
+                            >
+                              <SvgIcon name="shuffle" className="w-3.5 h-3.5 text-[#3D4DF2]" />
+                              <span>Auto-assign randomly</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isGameLocked || activeParticipantIds.length === 0}
+                              onClick={handleBalanceTeamSizes}
+                              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#E4E7F3] bg-white hover:bg-[#EEF0FA] disabled:opacity-50 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-semibold text-[#1B2559] transition-colors cursor-pointer"
+                            >
+                              <SvgIcon name="scale" className="w-3.5 h-3.5 text-[#0F8A5F]" />
+                              <span>Balance sizes</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Validation Alerts */}
+                        {teamValidation.isBlockedByUnassigned && (
+                          <div
+                            role="alert"
+                            className="rounded-[10px] border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <span>
+                              {teamValidation.unassignedIds.length}{" "}
+                              {teamValidation.unassignedIds.length === 1
+                                ? "student is"
+                                : "students are"}{" "}
+                              unassigned. Assign every student to a team before starting the game.
+                            </span>
+                            {!isGameLocked && (
+                              <button
+                                type="button"
+                                onClick={handleAutoAssignRandomly}
+                                className="underline font-bold text-rose-900 hover:text-rose-700 cursor-pointer"
+                              >
+                                Auto-assign now
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {teamValidation.hasSizeImbalanceWarning && (
+                          <div
+                            role="status"
+                            className="rounded-[10px] border border-amber-200 bg-[#FEF3C7]/70 px-3.5 py-2.5 text-xs font-semibold text-[#8A5A00] flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <span>
+                              Warning: Team sizes differ by more than 1 ({teamValidation.minSize} to{" "}
+                              {teamValidation.maxSize} members). You can continue or click &ldquo;Balance
+                              sizes&rdquo;.
+                            </span>
+                            {!isGameLocked && (
+                              <button
+                                type="button"
+                                onClick={handleBalanceTeamSizes}
+                                className="underline font-bold text-[#8A5A00] hover:opacity-80 cursor-pointer"
+                              >
+                                Balance sizes
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* UNASSIGNED POOL DROPZONE */}
+                        <div
+                          onDragOver={(e) => {
+                            if (isGameLocked) return;
+                            e.preventDefault();
+                            setDragOverZone("unassigned");
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverZone === "unassigned") setDragOverZone(null);
+                          }}
+                          onDrop={(e) => {
+                            if (isGameLocked) return;
+                            e.preventDefault();
+                            setDragOverZone(null);
+                            const sid =
+                              Number(e.dataTransfer.getData("text/plain")) || draggedStudentId;
+                            if (sid) {
+                              handleMoveStudentTeam(sid, null);
+                            }
+                            setDraggedStudentId(null);
+                          }}
+                          className={`rounded-[10px] border-2 border-dashed p-3.5 transition-colors ${
+                            dragOverZone === "unassigned"
+                              ? "border-[#3D4DF2] bg-[#E6EAFF]/40"
+                              : "border-[#E4E7F3] bg-slate-50/70"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span className="text-xs font-bold text-[#1B2559]">
+                              Unassigned
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                unassignedStudents.length > 0
+                                  ? "bg-rose-100 text-rose-700"
+                                  : "bg-[#D9F5E8] text-[#0F8A5F]"
+                              }`}
+                            >
+                              {unassignedStudents.length}{" "}
+                              {unassignedStudents.length === 1 ? "student" : "students"}
+                            </span>
+                          </div>
+
+                          {unassignedStudents.length === 0 ? (
+                            <p className="text-xs text-[#5E678F]">
+                              All added students are assigned to teams. Drag a student here or choose
+                              &ldquo;Unassigned&rdquo; to unassign them.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {unassignedStudents.map((student) => (
+                                <div
+                                  key={student.id}
+                                  draggable={!isGameLocked}
+                                  onDragStart={(e) => {
+                                    if (isGameLocked) return;
+                                    e.dataTransfer.setData("text/plain", String(student.id));
+                                    e.dataTransfer.effectAllowed = "move";
+                                    setDraggedStudentId(student.id);
+                                  }}
+                                  onDragEnd={() => {
+                                    setDraggedStudentId(null);
+                                    setDragOverZone(null);
+                                  }}
+                                  className="flex items-center justify-between gap-2 rounded-[8px] border border-[#E4E7F3] bg-white px-2.5 py-2 text-xs shadow-2xs"
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {!isGameLocked && (
+                                      <span className="text-[#5E678F] cursor-grab shrink-0">
+                                        <SvgIcon name="grip" className="w-3.5 h-3.5" />
+                                      </span>
+                                    )}
+                                    <span className="font-semibold text-[#1B2559] truncate">
+                                      {student.name}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <select
+                                      aria-label={`Assign ${student.name} to team`}
+                                      disabled={isGameLocked}
+                                      value=""
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        handleMoveStudentTeam(student.id, val ? val : null);
+                                      }}
+                                      className="rounded-[6px] border border-[#E4E7F3] bg-[#EEF0FA]/60 px-2 py-1 text-[11px] font-semibold text-[#1B2559] outline-none focus:border-[#3D4DF2] cursor-pointer disabled:opacity-60 max-w-[125px]"
+                                    >
+                                      <option value="">Unassigned</option>
+                                      {teamAssignments.map((t) => (
+                                        <option key={t.id} value={t.id}>
+                                          {t.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    {!isGameLocked && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveStudentFromRoster(student.id)}
+                                        title={`Remove ${student.name} from game`}
+                                        aria-label={`Remove ${student.name} from game`}
+                                        className="text-[#5E678F] hover:text-rose-600 p-1 rounded-[6px] hover:bg-rose-50 transition-colors cursor-pointer"
+                                      >
+                                        <SvgIcon name="x" className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* TEAMS GRID (2 to 8 Teams) */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {teamAssignments.map((team) => {
+                            const members = team.memberIds
+                              .map((id) => participantById.get(id))
+                              .filter((p): p is GameParticipant => Boolean(p));
+                            const isDropTarget = dragOverZone === team.id;
+
+                            return (
+                              <div
+                                key={team.id}
+                                onDragOver={(e) => {
+                                  if (isGameLocked) return;
+                                  e.preventDefault();
+                                  setDragOverZone(team.id);
+                                }}
+                                onDragLeave={() => {
+                                  if (dragOverZone === team.id) setDragOverZone(null);
+                                }}
+                                onDrop={(e) => {
+                                  if (isGameLocked) return;
+                                  e.preventDefault();
+                                  setDragOverZone(null);
+                                  const sid =
+                                    Number(e.dataTransfer.getData("text/plain")) || draggedStudentId;
+                                  if (sid) {
+                                    handleMoveStudentTeam(sid, team.id);
+                                  }
+                                  setDraggedStudentId(null);
+                                }}
+                                style={{ borderTopColor: team.color, borderTopWidth: 4 }}
+                                className={`flex flex-col justify-between rounded-[10px] border bg-white p-4 transition-all ${
+                                  isDropTarget
+                                    ? "border-[#3D4DF2] ring-2 ring-[#3D4DF2]/20 bg-[#EEF0FA]/30"
+                                    : "border-[#E4E7F3]"
+                                }`}
+                              >
+                                {/* Team Header: Color + Editable Name + Member Count + Remove Team */}
+                                <div>
+                                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#E4E7F3]">
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                      <input
+                                        type="color"
+                                        aria-label={`Color for ${team.name}`}
+                                        disabled={isGameLocked}
+                                        value={team.color}
+                                        onChange={(e) =>
+                                          handleRecolorTeamCard(team.id, e.target.value)
+                                        }
+                                        className="h-6 w-6 shrink-0 rounded cursor-pointer border border-[#E4E7F3] bg-transparent disabled:cursor-not-allowed"
+                                      />
+                                      <input
+                                        type="text"
+                                        aria-label="Team name"
+                                        disabled={isGameLocked}
+                                        value={team.name}
+                                        onChange={(e) =>
+                                          handleRenameTeamCard(team.id, e.target.value)
+                                        }
+                                        placeholder="Team name"
+                                        className="w-full min-w-0 rounded-[6px] border border-transparent hover:border-[#E4E7F3] focus:border-[#3D4DF2] bg-transparent px-1.5 py-0.5 text-sm font-bold text-[#1B2559] outline-none transition disabled:cursor-not-allowed"
+                                      />
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <span className="rounded-full bg-[#EEF0FA] px-2.5 py-0.5 text-[11px] font-bold text-[#1B2559]">
+                                        {members.length}{" "}
+                                        {members.length === 1 ? "member" : "members"}
+                                      </span>
+                                      {!isGameLocked && teamAssignments.length > MIN_TEAMS && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveTeamCard(team.id)}
+                                          title={`Remove ${team.name}`}
+                                          aria-label={`Remove ${team.name}`}
+                                          className="p-1 rounded-[6px] text-[#5E678F] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                        >
+                                          <SvgIcon name="trash" className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Quick Color Swatches */}
+                                  {!isGameLocked && (
+                                    <div className="flex items-center gap-1.5 pt-2">
+                                      {TEAM_COLOR_SWATCHES.map((swatch) => (
+                                        <button
+                                          key={swatch}
+                                          type="button"
+                                          onClick={() => handleRecolorTeamCard(team.id, swatch)}
+                                          aria-label={`Set ${team.name} color to ${swatch}`}
+                                          style={{ backgroundColor: swatch }}
+                                          className={`h-3.5 w-3.5 rounded-full transition-transform cursor-pointer ${
+                                            team.color.toLowerCase() === swatch.toLowerCase()
+                                              ? "ring-2 ring-offset-1 ring-[#1B2559] scale-110"
+                                              : "opacity-75 hover:opacity-100"
+                                          }`}
+                                        />
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {/* Team Members List */}
+                                  <div className="mt-3 space-y-1.5 min-h-[52px]">
+                                    {members.length === 0 ? (
+                                      <div className="rounded-[8px] border border-dashed border-[#E4E7F3] py-3 px-2 text-center text-[11px] text-[#5E678F]">
+                                        Drop students here or select from dropdown
+                                      </div>
+                                    ) : (
+                                      members.map((student) => (
+                                        <div
+                                          key={student.id}
+                                          draggable={!isGameLocked}
+                                          onDragStart={(e) => {
+                                            if (isGameLocked) return;
+                                            e.dataTransfer.setData("text/plain", String(student.id));
+                                            e.dataTransfer.effectAllowed = "move";
+                                            setDraggedStudentId(student.id);
+                                          }}
+                                          onDragEnd={() => {
+                                            setDraggedStudentId(null);
+                                            setDragOverZone(null);
+                                          }}
+                                          className="flex items-center justify-between gap-2 rounded-[8px] border border-[#E4E7F3] bg-[#F8FAFC] hover:bg-[#EEF0FA]/50 px-2.5 py-1.5 text-xs transition-colors"
+                                        >
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            {!isGameLocked && (
+                                              <span className="text-[#5E678F] cursor-grab shrink-0">
+                                                <SvgIcon name="grip" className="w-3.5 h-3.5" />
+                                              </span>
+                                            )}
+                                            <span className="font-semibold text-[#1B2559] truncate">
+                                              {student.name}
+                                            </span>
+                                          </div>
+
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <select
+                                              aria-label={`Move ${student.name} to team`}
+                                              disabled={isGameLocked}
+                                              value={team.id}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
+                                                handleMoveStudentTeam(
+                                                  student.id,
+                                                  val ? val : null
+                                                );
+                                              }}
+                                              className="rounded-[6px] border border-[#E4E7F3] bg-white px-2 py-1 text-[11px] font-semibold text-[#1B2559] outline-none focus:border-[#3D4DF2] cursor-pointer disabled:opacity-60 max-w-[125px]"
+                                            >
+                                              <option value="">Unassigned</option>
+                                              {teamAssignments.map((t) => (
+                                                <option key={t.id} value={t.id}>
+                                                  {t.name}
+                                                </option>
+                                              ))}
+                                            </select>
+                                            {!isGameLocked && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleRemoveStudentFromRoster(student.id)
+                                                }
+                                                title={`Remove ${student.name} from game`}
+                                                aria-label={`Remove ${student.name} from game`}
+                                                className="text-[#5E678F] hover:text-rose-600 p-1 rounded-[6px] hover:bg-rose-50 transition-colors cursor-pointer"
+                                              >
+                                                <SvgIcon name="x" className="w-3.5 h-3.5" />
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      ))
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
             </div>
 
             {/* Right card: "Set details" (340px wide) */}
@@ -1782,6 +3136,260 @@ export default function LiveClassActivitiesPage() {
           </div>
 
           {/* =================================================================== */}
+          {/* ADD STUDENTS FOR THIS GAME MODAL                                    */}
+          {/* =================================================================== */}
+          {isAddStudentModalOpen && (() => {
+            const activeSectionOption =
+              rosterSections.find((s) => s.id === rosterSelectedClassId) ?? null;
+            const attendanceSheetHref = activeSectionOption
+              ? `/grades?class=${encodeURIComponent(activeSectionOption.className)}&section=${encodeURIComponent(String(activeSectionOption.id))}`
+              : "/classes";
+            const allPresentSelected =
+              presentRosterStudents.length > 0 &&
+              presentRosterStudents.every((s) => selectedStudentIds.has(s.id));
+            const selectedCount = selectedStudentIds.size;
+
+            return (
+              <div
+                className="fixed inset-0 z-[155] flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 sm:p-6"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) handleCloseAddStudentsModal();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    handleCloseAddStudentsModal();
+                  }
+                }}
+                role="presentation"
+              >
+                <div
+                  className="relative w-full max-w-lg max-h-[88vh] flex flex-col rounded-[14px] bg-white border border-[#E4E7F3] shadow-xl overflow-hidden font-sans text-[#1B2559]"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="add-students-game-modal-title"
+                >
+                  {/* Modal Header */}
+                  <div className="shrink-0 px-6 pt-6 pb-4 bg-white border-b border-[#E4E7F3]">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h2
+                          id="add-students-game-modal-title"
+                          className="text-xl font-bold text-[#1B2559]"
+                        >
+                          Add students for this game
+                        </h2>
+                        <p className="mt-0.5 text-xs text-[#5E678F]">
+                          Choose a section to select learners marked Present today on the Attendance Sheet.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCloseAddStudentsModal}
+                        className="p-1 rounded-[8px] text-[#5E678F] hover:text-[#1B2559] hover:bg-[#EEF0FA] transition-colors cursor-pointer"
+                        aria-label="Close dialog"
+                      >
+                        <SvgIcon name="x" className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    {/* Class / Section Selector */}
+                    <div className="mt-4">
+                      <label
+                        htmlFor="game-roster-section-select"
+                        className="block text-xs font-semibold text-[#1B2559] mb-1.5"
+                      >
+                        Class / Section
+                      </label>
+                      {rosterSections.length === 0 && !isLoadingRoster ? (
+                        <div className="rounded-[8px] border border-[#E4E7F3] bg-[#EEF0FA]/60 px-3 py-2 text-xs text-[#5E678F]">
+                          No classes created yet.{" "}
+                          <Link href="/classes" className="font-semibold text-[#3D4DF2] hover:underline">
+                            Create a class in Class Record
+                          </Link>
+                        </div>
+                      ) : (
+                        <select
+                          id="game-roster-section-select"
+                          value={rosterSelectedClassId || ""}
+                          disabled={isLoadingRoster || isSavingRoster || rosterSections.length === 0}
+                          onChange={(e) => handleChangeRosterSection(Number(e.target.value))}
+                          className="w-full rounded-[8px] border border-[#E4E7F3] bg-white px-3 py-2 text-sm font-medium text-[#1B2559] focus:border-[#3D4DF2] focus:ring-2 focus:ring-[#3D4DF2]/20 outline-none transition cursor-pointer disabled:opacity-60"
+                        >
+                          {rosterSections.map((sec) => (
+                            <option key={sec.id} value={sec.id}>
+                              {sec.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Modal Body */}
+                  <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
+                    {rosterError && (
+                      <div className="rounded-[8px] border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                        {rosterError}
+                      </div>
+                    )}
+
+                    {isLoadingRoster ? (
+                      <div className="py-12 text-center space-y-2">
+                        <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-[#3D4DF2] border-t-transparent" />
+                        <p className="text-xs font-medium text-[#5E678F]">
+                          Checking today&apos;s attendance sheet...
+                        </p>
+                      </div>
+                    ) : rosterPresentCount === 0 ? (
+                      /* Empty State when nobody is marked Present today */
+                      <div className="py-10 px-4 text-center rounded-[12px] border border-dashed border-[#E4E7F3] bg-[#EEF0FA]/40">
+                        <div className="w-12 h-12 rounded-[12px] bg-[#E6EAFF] text-[#3D4DF2] flex items-center justify-center mx-auto mb-3">
+                          <SvgIcon name="calendar" className="w-6 h-6 text-[#3D4DF2]" />
+                        </div>
+                        <h3 className="text-sm font-bold text-[#1B2559]">
+                          No students marked present today
+                        </h3>
+                        <p className="mt-1 text-xs text-[#5E678F] max-w-xs mx-auto leading-relaxed">
+                          {rosterTotalCount > 0
+                            ? `Present in class today: 0 of ${rosterTotalCount}. Mark attendance first to add present learners to this game.`
+                            : "No students are enrolled and marked present in this section today."}
+                        </p>
+                        <div className="mt-4">
+                          <Link
+                            href={attendanceSheetHref}
+                            className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] px-4 py-2 text-xs font-semibold text-white transition-colors shadow-xs"
+                          >
+                            <span>Go to Attendance Sheet</span>
+                            <span aria-hidden="true">&rarr;</span>
+                          </Link>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Count & Select All Present Bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[#EEF0FA]/70 border border-[#E4E7F3] px-3.5 py-2.5">
+                          <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-[#1B2559] cursor-pointer select-none">
+                            <input
+                              ref={selectAllPresentRef}
+                              type="checkbox"
+                              checked={allPresentSelected}
+                              onChange={handleToggleSelectAllPresent}
+                              className="h-4 w-4 rounded border-[#CBD5E1] accent-[#3D4DF2] cursor-pointer"
+                            />
+                            <span>Select all present</span>
+                          </label>
+                          <span className="text-xs font-semibold text-[#5E678F]">
+                            Present in class today:{" "}
+                            <strong className="text-[#1B2559]">{rosterPresentCount}</strong> of{" "}
+                            <strong className="text-[#1B2559]">{rosterTotalCount}</strong>
+                          </span>
+                        </div>
+
+                        {/* Student Roster Rows */}
+                        <div className="divide-y divide-[#E4E7F3] rounded-[10px] border border-[#E4E7F3] bg-white overflow-hidden">
+                          {rosterStudents.map((student) => {
+                            const isChecked = student.isPresent && selectedStudentIds.has(student.id);
+                            const initials = student.name
+                              .split(" ")
+                              .filter(Boolean)
+                              .map((part) => part[0])
+                              .slice(0, 2)
+                              .join("")
+                              .toUpperCase() || "S";
+
+                            return (
+                              <label
+                                key={student.id}
+                                className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm transition-colors ${student.isPresent
+                                  ? "cursor-pointer hover:bg-[#EEF0FA]/50 bg-white"
+                                  : "cursor-not-allowed bg-slate-50/80 opacity-60 select-none"
+                                  }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    disabled={!student.isPresent || isSavingRoster}
+                                    checked={isChecked}
+                                    onChange={() =>
+                                      handleToggleStudentCheckbox(student.id, student.isPresent)
+                                    }
+                                    className="h-4 w-4 shrink-0 rounded border-[#CBD5E1] accent-[#3D4DF2] disabled:cursor-not-allowed"
+                                  />
+                                  <span
+                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${student.isPresent
+                                      ? "bg-[#E6EAFF] text-[#3D4DF2]"
+                                      : "bg-slate-200 text-slate-500"
+                                      }`}
+                                  >
+                                    {initials}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="text-xs sm:text-sm font-semibold text-[#1B2559] truncate">
+                                      {student.name}
+                                    </p>
+                                    {student.studentNumber && (
+                                      <p className="text-[11px] text-[#5E678F] truncate font-mono">
+                                        {student.studentNumber}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="shrink-0">
+                                  {student.isPresent ? (
+                                    <span className="inline-flex items-center rounded-[6px] bg-[#D9F5E8] px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F]">
+                                      Present
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center rounded-[6px] bg-slate-200/80 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                                      Absent
+                                    </span>
+                                  )}
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div className="shrink-0 px-6 py-3.5 bg-white border-t border-[#E4E7F3] flex items-center justify-between gap-3">
+                    <Link
+                      href={attendanceSheetHref}
+                      className="text-xs font-semibold text-[#5E678F] hover:text-[#3D4DF2] transition-colors"
+                    >
+                      Attendance Sheet
+                    </Link>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isSavingRoster}
+                        onClick={handleCloseAddStudentsModal}
+                        className="rounded-[8px] border border-[#E4E7F3] bg-white hover:bg-[#EEF0FA] px-4 py-2 text-xs font-semibold text-[#1B2559] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedCount === 0 || isSavingRoster || isLoadingRoster}
+                        onClick={handleSaveGameRoster}
+                        className="rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2 text-xs font-semibold text-white transition-colors cursor-pointer shadow-xs focus:ring-2 focus:ring-[#3D4DF2]/40 focus:outline-hidden"
+                      >
+                        {isSavingRoster
+                          ? "Saving..."
+                          : `Add ${selectedCount} ${selectedCount === 1 ? "student" : "students"}`}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* =================================================================== */}
           {/* ADD QUESTIONS MODAL (Restyled Question Bank window)                 */}
           {/* =================================================================== */}
           {isQuestionBankOpen && (
@@ -1839,22 +3447,20 @@ export default function LiveClassActivitiesPage() {
                       <button
                         type="button"
                         onClick={() => setBankTab("manual")}
-                        className={`flex-1 rounded-[6px] py-1.5 text-xs font-semibold transition-all cursor-pointer text-center ${
-                          bankTab === "manual"
-                            ? "bg-white text-[#1B2559] shadow-xs"
-                            : "text-[#5E678F] hover:text-[#1B2559]"
-                        }`}
+                        className={`flex-1 rounded-[6px] py-1.5 text-xs font-semibold transition-all cursor-pointer text-center ${bankTab === "manual"
+                          ? "bg-white text-[#1B2559] shadow-xs"
+                          : "text-[#5E678F] hover:text-[#1B2559]"
+                          }`}
                       >
                         Manual
                       </button>
                       <button
                         type="button"
                         onClick={() => setBankTab("ai")}
-                        className={`flex-1 rounded-[6px] py-1.5 text-xs font-semibold transition-all cursor-pointer text-center ${
-                          bankTab === "ai"
-                            ? "bg-white text-[#3D4DF2] shadow-xs"
-                            : "text-[#5E678F] hover:text-[#1B2559]"
-                        }`}
+                        className={`flex-1 rounded-[6px] py-1.5 text-xs font-semibold transition-all cursor-pointer text-center ${bankTab === "ai"
+                          ? "bg-white text-[#3D4DF2] shadow-xs"
+                          : "text-[#5E678F] hover:text-[#1B2559]"
+                          }`}
                       >
                         Generate with AI
                       </button>
@@ -2184,10 +3790,21 @@ export default function LiveClassActivitiesPage() {
             (hostingSet?.questions && hostingSet.questions.length > 0)
               ? hostingSet.questions
               : activeSet?.questions && activeSet.questions.length > 0
-              ? activeSet.questions
-              : undefined
+                ? activeSet.questions
+                : undefined
           }
           initialStage="setup"
+          gameSessionConfig={{
+            gameId: hostingSet?.pendingGameId ?? activeSet?.pendingGameId,
+            classId: hostingSet?.classId ?? activeSet?.classId,
+            setId: hostingSet?.id ?? activeSet?.id,
+            setTitle: hostingSet?.title || activeSet?.title || "Untitled Set",
+            sectionLabel: hostingSet?.sectionLabel ?? activeSet?.sectionLabel,
+            participants: hostingSet?.participants ?? activeSet?.participants ?? [],
+            participationMode: hostingSet?.participationMode ?? participationMode,
+            teamAssignments: hostingSet?.teamAssignments ?? teamAssignments,
+          }}
+          onGameFinished={handleHostedGameFinished}
         />
       )}
       {showTugOfWar && (
@@ -2199,10 +3816,21 @@ export default function LiveClassActivitiesPage() {
             (hostingSet?.questions && hostingSet.questions.length > 0)
               ? hostingSet.questions.map((q) => ({ id: q.id, question: q.question, answer: q.answer, category: "Live Battle" }))
               : activeSet?.questions && activeSet.questions.length > 0
-              ? activeSet.questions.map((q) => ({ id: q.id, question: q.question, answer: q.answer, category: "Live Battle" }))
-              : undefined
+                ? activeSet.questions.map((q) => ({ id: q.id, question: q.question, answer: q.answer, category: "Live Battle" }))
+                : undefined
           }
           initialStage="setup"
+          gameSessionConfig={{
+            gameId: hostingSet?.pendingGameId ?? activeSet?.pendingGameId,
+            classId: hostingSet?.classId ?? activeSet?.classId,
+            setId: hostingSet?.id ?? activeSet?.id,
+            setTitle: hostingSet?.title || activeSet?.title || "Untitled Set",
+            sectionLabel: hostingSet?.sectionLabel ?? activeSet?.sectionLabel,
+            participants: hostingSet?.participants ?? activeSet?.participants ?? [],
+            participationMode: hostingSet?.participationMode ?? participationMode,
+            teamAssignments: hostingSet?.teamAssignments ?? teamAssignments,
+          }}
+          onGameFinished={handleHostedGameFinished}
         />
       )}
 

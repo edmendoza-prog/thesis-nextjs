@@ -1,8 +1,36 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import Link from "next/link";
+import {
+  MIN_TEAMS,
+  MAX_TEAMS,
+  autoAssignRandomly,
+  balanceTeamSizes,
+  validateTeamSetup,
+  type ParticipationMode,
+  type GameTeamAssignment,
+} from "@/lib/liveGameTeams";
 
 // --- Types ---
+export interface LiveGameParticipantProp {
+  id: number;
+  name: string;
+  studentNumber?: string;
+  avatarSeed?: string;
+}
+
+export interface LiveGameSessionConfigProp {
+  gameId?: number;
+  classId?: number;
+  setId?: string;
+  setTitle?: string;
+  sectionLabel?: string;
+  participants?: LiveGameParticipantProp[];
+  participationMode?: ParticipationMode;
+  teamAssignments?: GameTeamAssignment[];
+}
+
 export interface Team {
   id: string;
   name: string;
@@ -10,6 +38,7 @@ export interface Team {
   accent: string;
   avatar: string;
   climberImage?: string;
+  members: LiveGameParticipantProp[];
   score: number;
   correctAnswers: number;
   wrongAnswers: number;
@@ -32,14 +61,16 @@ export type GameStage =
   | "race"
   | "results";
 
-// Preset Color Palettes & Avatars for 2–6 Teams
+// Preset Color Palettes & Avatars for 2–8 Teams
 const TEAM_PRESETS = [
-  { name: "Team Tamaraw", color: "#ef4444", accent: "#fca5a5", avatar: "🐃", climberImage: "/images/climber_red.png" },
-  { name: "Team Agila", color: "#3b82f6", accent: "#93c5fd", avatar: "🦅", climberImage: "/images/climber_blue.png" },
-  { name: "Team Tarsier", color: "#10b981", accent: "#6ee7b7", avatar: "🐒", climberImage: "/images/climber_green.png" },
-  { name: "Team Haribon", color: "#f59e0b", accent: "#fcd34d", avatar: "🦜", climberImage: "/images/climber_yellow.png" },
-  { name: "Team Pawikan", color: "#8b5cf6", accent: "#c4b5fd", avatar: "🐢", climberImage: "/images/climber_purple.png" },
-  { name: "Team Kalabaw", color: "#ec4899", accent: "#f9a8d4", avatar: "🐂", climberImage: "/images/climber_red.png" },
+  { name: "Red Rockets", color: "#ef4444", accent: "#fca5a5", avatar: "🚀", climberImage: "/images/climber_red.png" },
+  { name: "Blue Bolts", color: "#3b82f6", accent: "#93c5fd", avatar: "⚡", climberImage: "/images/climber_blue.png" },
+  { name: "Green Giants", color: "#10b981", accent: "#6ee7b7", avatar: "🌿", climberImage: "/images/climber_green.png" },
+  { name: "Gold Guardians", color: "#f59e0b", accent: "#fcd34d", avatar: "🛡️", climberImage: "/images/climber_yellow.png" },
+  { name: "Purple Panthers", color: "#8b5cf6", accent: "#c4b5fd", avatar: "🐾", climberImage: "/images/climber_purple.png" },
+  { name: "Pink Phoenix", color: "#ec4899", accent: "#f9a8d4", avatar: "🔥", climberImage: "/images/climber_red.png" },
+  { name: "Cyan Comets", color: "#06b6d4", accent: "#67e8f9", avatar: "☄️", climberImage: "/images/climber_blue.png" },
+  { name: "Orange Owls", color: "#f97316", accent: "#fdba74", avatar: "🦉", climberImage: "/images/climber_yellow.png" },
 ];
 
 export const getClimberImage = (color: string, index: number) => {
@@ -277,6 +308,134 @@ export interface ConfiguredTeamProp {
   avatar?: string;
 }
 
+function distributeParticipantsToTeams(
+  baseTeams: Omit<Team, "members">[],
+  participants: LiveGameParticipantProp[]
+): Team[] {
+  const buckets: LiveGameParticipantProp[][] = baseTeams.map(() => []);
+  participants.forEach((p, idx) => {
+    if (buckets.length > 0) {
+      buckets[idx % buckets.length].push(p);
+    }
+  });
+  return baseTeams.map((t, idx) => ({
+    ...t,
+    members: buckets[idx] || [],
+  }));
+}
+
+function buildSoloContenders(participants: LiveGameParticipantProp[]): Team[] {
+  if (participants.length === 0) {
+    return TEAM_PRESETS.slice(0, 2).map((preset, idx) => ({
+      id: `solo-default-${idx + 1}`,
+      name: `Player ${idx + 1}`,
+      color: preset.color,
+      accent: preset.accent,
+      avatar: "🏃",
+      climberImage: preset.climberImage,
+      members: [],
+      score: 0,
+      correctAnswers: 0,
+      wrongAnswers: 0,
+      lastDelta: 0,
+    }));
+  }
+  return participants.map((p, idx) => {
+    const preset = TEAM_PRESETS[idx % TEAM_PRESETS.length];
+    return {
+      id: `student-${p.id}`,
+      name: p.name,
+      color: preset.color,
+      accent: preset.accent,
+      avatar: "🏃",
+      climberImage: getClimberImage(preset.color, idx),
+      members: [p],
+      score: 0,
+      correctAnswers: 0,
+      wrongAnswers: 0,
+      lastDelta: 0,
+    };
+  });
+}
+
+function buildInitialTeamsState(
+  mode: ParticipationMode,
+  participants: LiveGameParticipantProp[],
+  teamAssignments?: GameTeamAssignment[],
+  configuredTeams?: ConfiguredTeamProp[],
+  initialTeams?: string[]
+): Team[] {
+  if (mode === "individual") {
+    return buildSoloContenders(participants);
+  }
+
+  const participantById = new Map<number, LiveGameParticipantProp>();
+  participants.forEach((p) => participantById.set(p.id, p));
+
+  if (teamAssignments && teamAssignments.length >= MIN_TEAMS) {
+    const claimed = new Set<number>();
+    return teamAssignments.slice(0, MAX_TEAMS).map((ta, idx) => {
+      const preset = TEAM_PRESETS[idx % TEAM_PRESETS.length];
+      const members: LiveGameParticipantProp[] = [];
+      for (const sid of ta.memberIds || []) {
+        const p = participantById.get(Number(sid));
+        if (p && !claimed.has(p.id)) {
+          claimed.add(p.id);
+          members.push(p);
+        }
+      }
+      const color = ta.color || preset.color;
+      return {
+        id: ta.id || `team-${idx + 1}`,
+        name: ta.name || preset.name,
+        color,
+        accent: color,
+        avatar: preset.avatar,
+        climberImage: getClimberImage(color, idx),
+        members,
+        score: 0,
+        correctAnswers: 0,
+        wrongAnswers: 0,
+        lastDelta: 0,
+      };
+    });
+  }
+
+  if (configuredTeams && configuredTeams.length >= MIN_TEAMS) {
+    const base = configuredTeams.slice(0, MAX_TEAMS).map((ct, idx) => ({
+      id: ct.id || `team-${idx + 1}`,
+      name: ct.name,
+      color: ct.color,
+      accent: ct.accent || ct.color,
+      avatar: ct.avatar || TEAM_PRESETS[idx % TEAM_PRESETS.length]?.avatar || "⭐",
+      climberImage: getClimberImage(ct.color, idx),
+      score: 0,
+      correctAnswers: 0,
+      wrongAnswers: 0,
+      lastDelta: 0,
+    }));
+    return distributeParticipantsToTeams(base, participants);
+  }
+
+  const count =
+    initialTeams && initialTeams.length >= MIN_TEAMS
+      ? Math.min(initialTeams.length, MAX_TEAMS)
+      : 3;
+  const base = TEAM_PRESETS.slice(0, count).map((preset, idx) => ({
+    id: `team-${idx + 1}`,
+    name: (initialTeams && initialTeams[idx]) || preset.name,
+    color: preset.color,
+    accent: preset.accent,
+    avatar: preset.avatar,
+    climberImage: preset.climberImage,
+    score: 0,
+    correctAnswers: 0,
+    wrongAnswers: 0,
+    lastDelta: 0,
+  }));
+  return distributeParticipantsToTeams(base, participants);
+}
+
 // --- Main Palosebo Race Game Component ---
 export default function PaloseboRaceGame({
   onClose,
@@ -285,6 +444,8 @@ export default function PaloseboRaceGame({
   initialTargetScore,
   initialQuestions,
   initialStage,
+  gameSessionConfig,
+  onGameFinished,
 }: {
   onClose?: () => void;
   initialTeams?: string[];
@@ -292,41 +453,68 @@ export default function PaloseboRaceGame({
   initialTargetScore?: number;
   initialQuestions?: Question[];
   initialStage?: GameStage;
+  gameSessionConfig?: LiveGameSessionConfigProp;
+  onGameFinished?: (gameId: number) => void;
 }) {
   const [stage, setStage] = useState<GameStage>(initialStage ?? "main-menu");
   const [targetScore, setTargetScore] = useState<number>(initialTargetScore ?? 5);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [showLiveTeamsDrawer, setShowLiveTeamsDrawer] = useState<boolean>(false);
 
-  // Teams State (2–6 teams)
-  const [teams, setTeams] = useState<Team[]>(() => {
-    if (configuredTeams && configuredTeams.length >= 2) {
-      return configuredTeams.map((ct, idx) => ({
-        id: ct.id || `team-${idx + 1}`,
-        name: ct.name,
-        color: ct.color,
-        accent: ct.accent || ct.color,
-        avatar: ct.avatar || TEAM_PRESETS[idx % TEAM_PRESETS.length]?.avatar || "⭐",
-        climberImage: getClimberImage(ct.color, idx),
-        score: 0,
-        correctAnswers: 0,
-        wrongAnswers: 0,
-        lastDelta: 0,
-      }));
-    }
-    const count = initialTeams && initialTeams.length >= 2 ? Math.min(initialTeams.length, 6) : 3;
-    return TEAM_PRESETS.slice(0, count).map((preset, idx) => ({
-      id: `team-${idx + 1}`,
-      name: (initialTeams && initialTeams[idx]) || preset.name,
-      color: preset.color,
-      accent: preset.accent,
-      avatar: preset.avatar,
-      climberImage: preset.climberImage,
-      score: 0,
-      correctAnswers: 0,
-      wrongAnswers: 0,
-      lastDelta: 0,
-    }));
-  });
+  const initialParticipants = useMemo(
+    () => gameSessionConfig?.participants ?? [],
+    [gameSessionConfig?.participants]
+  );
+  const [participationMode, setParticipationMode] = useState<ParticipationMode>(
+    gameSessionConfig?.participationMode === "individual" ? "individual" : "teams"
+  );
+
+  // Teams / Contenders State (2–8 teams in Teams mode, or 1 pole per student in Individual mode)
+  const [teams, setTeams] = useState<Team[]>(() =>
+    buildInitialTeamsState(
+      gameSessionConfig?.participationMode === "individual" ? "individual" : "teams",
+      gameSessionConfig?.participants ?? [],
+      gameSessionConfig?.teamAssignments,
+      configuredTeams,
+      initialTeams
+    )
+  );
+  const savedTeamsSnapshotRef = useRef<Team[] | null>(null);
+
+  const unassignedParticipants = useMemo(() => {
+    if (participationMode !== "teams" || initialParticipants.length === 0) return [];
+    const assigned = new Set<number>();
+    teams.forEach((t) => t.members.forEach((m) => assigned.add(m.id)));
+    return initialParticipants.filter((p) => !assigned.has(p.id));
+  }, [participationMode, initialParticipants, teams]);
+
+  const setupValidation = useMemo(() => {
+    return validateTeamSetup(
+      participationMode,
+      teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        memberIds: t.members.map((m) => m.id),
+      })),
+      initialParticipants.map((p) => p.id)
+    );
+  }, [participationMode, teams, initialParticipants]);
+
+  // Live Game Session & Automatic Grade Sync State
+  const sessionIdRef = useRef<number | null>(gameSessionConfig?.gameId ?? null);
+  const sessionPromiseRef = useRef<Promise<number | null> | null>(null);
+  const hasFinishedOnceRef = useRef<boolean>(false);
+  const syncedRunKeyRef = useRef<string | null>(null);
+  const [runSequence, setRunSequence] = useState<number>(0);
+  const [gradeSyncStatus, setGradeSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
+  const [gradeSyncInfo, setGradeSyncInfo] = useState<{
+    activityTitle: string;
+    recordedCount: number;
+    maxPoints: number;
+    classGradeAverage: number;
+    classId: number;
+  } | null>(null);
 
   // Questions State (loaded strictly from question sets)
   const [questions, setQuestions] = useState<Question[]>(() => {
@@ -358,44 +546,289 @@ export default function PaloseboRaceGame({
 
 
 
-  // Handle Team count change in Setup
+  // Switch between Individual and Teams in Setup
+  const handleSwitchModeInSetup = (nextMode: ParticipationMode) => {
+    if (nextMode === participationMode) return;
+    sfx.playClick();
+    if (nextMode === "individual") {
+      savedTeamsSnapshotRef.current = teams;
+      setParticipationMode("individual");
+      setTeams(buildSoloContenders(initialParticipants));
+    } else {
+      setParticipationMode("teams");
+      if (savedTeamsSnapshotRef.current && savedTeamsSnapshotRef.current.length >= MIN_TEAMS) {
+        setTeams(savedTeamsSnapshotRef.current);
+      } else {
+        setTeams(
+          buildInitialTeamsState(
+            "teams",
+            initialParticipants,
+            gameSessionConfig?.teamAssignments,
+            configuredTeams,
+            initialTeams
+          )
+        );
+      }
+    }
+  };
+
+  // Handle Team count change in Setup (2–8 teams; removed team members move to Unassigned)
   const handleSetTeamCount = (count: number) => {
     sfx.playClick();
-    if (count < 2 || count > 6) return;
+    if (participationMode !== "teams") return;
+    if (count < MIN_TEAMS || count > MAX_TEAMS) return;
     setTeams((prev) => {
+      if (count === prev.length) return prev;
       if (count > prev.length) {
-        const added = TEAM_PRESETS.slice(prev.length, count).map((preset, idx) => ({
-          id: `team-${prev.length + idx + 1}`,
-          name: preset.name,
-          color: preset.color,
-          accent: preset.accent,
-          avatar: preset.avatar,
-          climberImage: preset.climberImage,
-          score: 0,
-          correctAnswers: 0,
-          wrongAnswers: 0,
-          lastDelta: 0,
-        }));
-        return [...prev, ...added];
-      } else {
-        return prev.slice(0, count);
+        const usedNames = new Set(prev.map((t) => t.name.toLowerCase()));
+        const usedIds = new Set(prev.map((t) => t.id));
+        const next = [...prev];
+        while (next.length < count) {
+          const preset =
+            TEAM_PRESETS.find((p) => !usedNames.has(p.name.toLowerCase())) ||
+            TEAM_PRESETS[next.length % TEAM_PRESETS.length];
+          let n = next.length + 1;
+          let candidateId = `team-${n}`;
+          while (usedIds.has(candidateId)) {
+            n++;
+            candidateId = `team-${n}`;
+          }
+          usedIds.add(candidateId);
+          usedNames.add(preset.name.toLowerCase());
+          next.push({
+            id: candidateId,
+            name: preset.name,
+            color: preset.color,
+            accent: preset.accent,
+            avatar: preset.avatar,
+            climberImage: preset.climberImage,
+            members: [],
+            score: 0,
+            correctAnswers: 0,
+            wrongAnswers: 0,
+            lastDelta: 0,
+          });
+        }
+        return next;
       }
+      return prev.slice(0, count);
     });
+  };
+
+  // Move a participant to a specific team (or null for Unassigned)
+  const handleMoveParticipantToTeam = (studentId: number, targetTeamId: string | null) => {
+    sfx.playClick();
+    if (participationMode !== "teams") return;
+    const participant =
+      initialParticipants.find((p) => p.id === studentId) ||
+      teams.flatMap((t) => t.members).find((p) => p.id === studentId);
+    if (!participant) return;
+
+    setTeams((prev) =>
+      prev.map((t) => {
+        const without = t.members.filter((m) => m.id !== studentId);
+        if (targetTeamId && t.id === targetTeamId) {
+          return { ...t, members: [...without, participant] };
+        }
+        return { ...t, members: without };
+      })
+    );
+  };
+
+  const handleAutoAssignInSetup = () => {
+    sfx.playClick();
+    if (participationMode !== "teams" || initialParticipants.length === 0) return;
+    const participantMap = new Map(initialParticipants.map((p) => [p.id, p]));
+    const assigned = autoAssignRandomly(
+      teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        memberIds: t.members.map((m) => m.id),
+      })),
+      initialParticipants.map((p) => p.id)
+    );
+    setTeams((prev) =>
+      prev.map((team, idx) => {
+        const nextAssignment = assigned[idx];
+        return {
+          ...team,
+          members: (nextAssignment?.memberIds || [])
+            .map((id) => participantMap.get(id))
+            .filter((p): p is LiveGameParticipantProp => Boolean(p)),
+        };
+      })
+    );
+  };
+
+  const handleBalanceInSetup = () => {
+    sfx.playClick();
+    if (participationMode !== "teams" || initialParticipants.length === 0) return;
+    const participantMap = new Map(initialParticipants.map((p) => [p.id, p]));
+    const balanced = balanceTeamSizes(
+      teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        memberIds: t.members.map((m) => m.id),
+      })),
+      initialParticipants.map((p) => p.id)
+    );
+    setTeams((prev) =>
+      prev.map((team, idx) => {
+        const nextAssignment = balanced[idx];
+        return {
+          ...team,
+          members: (nextAssignment?.memberIds || [])
+            .map((id) => participantMap.get(id))
+            .filter((p): p is LiveGameParticipantProp => Boolean(p)),
+        };
+      })
+    );
   };
 
   // Update Team details
   const updateTeam = <K extends keyof Team>(index: number, field: K, value: Team[K]) => {
     setTeams((prev) => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
+      const nextTeam = { ...updated[index], [field]: value };
+      if (field === "color" && typeof value === "string") {
+        nextTeam.climberImage = getClimberImage(value, index);
+        nextTeam.accent = value;
+      }
+      updated[index] = nextTeam;
       return updated;
     });
   };
 
+  const startLiveSessionOnServer = useCallback(async (forceNewSession: boolean) => {
+    const allParticipantIds =
+      initialParticipants.length > 0
+        ? initialParticipants.map((p) => p.id)
+        : teams.flatMap((t) => t.members.map((m) => m.id));
+    const existingId = forceNewSession ? null : sessionIdRef.current;
+    if (forceNewSession) {
+      sessionIdRef.current = null;
+    }
+
+    const teamsPayload =
+      participationMode === "teams"
+        ? teams.map((t) => ({
+            id: t.id,
+            name: t.name,
+            color: t.color,
+            memberIds: t.members.map((m) => m.id),
+          }))
+        : [];
+
+    const p = (async (): Promise<number | null> => {
+      try {
+        const res = await fetch("/api/teacher/live-games", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gameId: existingId ?? undefined,
+            setId: gameSessionConfig?.setId,
+            title: gameSessionConfig?.setTitle || "Palosebo Race",
+            sessionName: `Palosebo Race: ${gameSessionConfig?.setTitle || "Live Quiz"}`,
+            classId: gameSessionConfig?.classId,
+            gameType: "race",
+            participationMode,
+            teams: teamsPayload,
+            participantIds: allParticipantIds,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.id) {
+          sessionIdRef.current = Number(data.id);
+          return Number(data.id);
+        }
+      } catch {
+        // Will resolve on finish if offline at start
+      }
+      return sessionIdRef.current;
+    })();
+
+    sessionPromiseRef.current = p;
+    return p;
+  }, [teams, participationMode, initialParticipants, gameSessionConfig]);
+
+  const syncFinishedGameToGrades = useCallback(async () => {
+    setGradeSyncStatus("syncing");
+    try {
+      if (sessionPromiseRef.current) {
+        await sessionPromiseRef.current;
+      }
+      const scores = teams.flatMap((team) =>
+        team.members.map((member) => ({
+          studentId: member.id,
+          score: Math.max(0, Math.min(targetScore, team.score)),
+        }))
+      );
+      const teamsPayload =
+        participationMode === "teams"
+          ? teams.map((team) => ({
+              id: team.id,
+              name: team.name,
+              color: team.color,
+              score: Math.max(0, Math.min(targetScore, team.score)),
+              memberIds: team.members.map((m) => m.id),
+            }))
+          : undefined;
+
+      const res = await fetch("/api/teacher/live-games/finish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: sessionIdRef.current ?? undefined,
+          classId: gameSessionConfig?.classId,
+          setId: gameSessionConfig?.setId,
+          setTitle: gameSessionConfig?.setTitle || "Palosebo Race",
+          gameType: "race",
+          participationMode,
+          teams: teamsPayload,
+          maxPoints: targetScore,
+          scores,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to record grades");
+      }
+
+      const resolvedId = Number(data.gameId);
+      if (resolvedId > 0) {
+        sessionIdRef.current = resolvedId;
+        hasFinishedOnceRef.current = true;
+        onGameFinished?.(resolvedId);
+      }
+      setGradeSyncInfo({
+        activityTitle: String(data.activityTitle || `Live Game: ${gameSessionConfig?.setTitle || "Palosebo Race"}`),
+        recordedCount: Number(data.recordedParticipantsCount ?? scores.length),
+        maxPoints: Number(data.maxPoints ?? targetScore),
+        classGradeAverage: Number(data.classGradeAverage ?? 0),
+        classId: Number(data.classId ?? gameSessionConfig?.classId ?? 0),
+      });
+      setGradeSyncStatus("synced");
+    } catch (err) {
+      console.error("Failed to sync Palosebo results to Assessment Grades:", err);
+      setGradeSyncStatus("error");
+    }
+  }, [teams, participationMode, targetScore, gameSessionConfig, onGameFinished]);
+
+  useEffect(() => {
+    if (stage !== "results") return;
+    const runKey = `run-${runSequence}`;
+    if (syncedRunKeyRef.current === runKey) return;
+    syncedRunKeyRef.current = runKey;
+    syncFinishedGameToGrades();
+  }, [stage, runSequence, syncFinishedGameToGrades]);
 
   // Start Game
   const handleStartGame = () => {
+    if (!setupValidation.canStartGame) return;
     sfx.playClick();
+    setShowLiveTeamsDrawer(false);
     // Reset all team scores
     setTeams((prev) =>
       prev.map((t) => ({
@@ -414,6 +847,10 @@ export default function PaloseboRaceGame({
     setWinnerTeam(null);
     setActiveQuestionIndex(null);
     setShowAnswer(false);
+    setGradeSyncStatus("idle");
+    setGradeSyncInfo(null);
+    setRunSequence((prev) => prev + 1);
+    startLiveSessionOnServer(hasFinishedOnceRef.current);
     setStage("chest-board");
   };
 
@@ -567,12 +1004,28 @@ export default function PaloseboRaceGame({
             </button>
           )}
 
+          {/* Mid-Game Team Move Button (before game ends, in Teams mode) */}
+          {(stage === "chest-board" || stage === "question" || stage === "race") &&
+            participationMode === "teams" &&
+            initialParticipants.length > 0 && (
+              <button
+                onClick={() => {
+                  sfx.playClick();
+                  setShowLiveTeamsDrawer((prev) => !prev);
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3 py-1.5 text-xs font-bold text-indigo-200 transition hover:bg-indigo-500/30 cursor-pointer"
+              >
+                <span>👥 Teams</span>
+              </button>
+            )}
+
           {/* Manual End Game Button (when active game) */}
           {(stage === "chest-board" || stage === "question" || stage === "race") && (
             <button
               onClick={() => {
                 sfx.playClick();
                 if (confirm("Are you sure you want to end the race now and view the final results?")) {
+                  setShowLiveTeamsDrawer(false);
                   setWinnerTeam(sortedLeaderboard[0] || teams[0]);
                   sfx.playVictory();
                   setStage("results");
@@ -704,9 +1157,9 @@ export default function PaloseboRaceGame({
                   1
                 </span>
                 <div>
-                  <strong className="text-amber-300">Form Teams (2–6 Teams):</strong>
+                  <strong className="text-amber-300">Form Teams (2–8 Teams) or Play Solo:</strong>
                   <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
-                    Divide the class into 2 to 6 teams. Customize each team’s name, color, and mascot.
+                    Play individually or divide the class into 2 to 8 teams with custom names and colors.
                   </p>
                 </div>
               </li>
@@ -793,13 +1246,44 @@ export default function PaloseboRaceGame({
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                {initialParticipants.length > 0 && (
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchModeInSetup("individual")}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        participationMode === "individual"
+                          ? "bg-[#136445] text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Individual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchModeInSetup("teams")}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        participationMode === "teams"
+                          ? "bg-[#136445] text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Teams (2–8)
+                    </button>
+                  </div>
+                )}
                 <span className="rounded-xl bg-[#e6f4ed] px-3.5 py-2 text-xs font-bold text-[#136445]">
                   {questions.length} {questions.length === 1 ? "question" : "questions"} in deck
                 </span>
                 <button
                   onClick={handleStartGame}
-                  disabled={questions.length === 0}
+                  disabled={questions.length === 0 || !setupValidation.canStartGame}
+                  title={
+                    !setupValidation.canStartGame
+                      ? `Assign all ${unassignedParticipants.length} unassigned student(s) before starting`
+                      : undefined
+                  }
                   className="flex items-center justify-center gap-2 rounded-2xl bg-[#136445] hover:bg-[#0e4d35] text-white font-bold text-sm px-6 py-3 shadow-md shadow-[#136445]/20 transition-all duration-200 hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <span className="text-base">🚀</span>
@@ -807,6 +1291,39 @@ export default function PaloseboRaceGame({
                 </button>
               </div>
             </div>
+
+            {setupValidation.isBlockedByUnassigned && (
+              <div className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  ⚠️ {unassignedParticipants.length}{" "}
+                  {unassignedParticipants.length === 1 ? "student is" : "students are"} unassigned.
+                  Assign every student to a team before starting the race.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleBalanceInSetup}
+                  className="rounded-lg bg-rose-600 px-3 py-1 text-white hover:bg-rose-700 transition cursor-pointer"
+                >
+                  Assign &amp; Balance Now
+                </button>
+              </div>
+            )}
+
+            {setupValidation.hasSizeImbalanceWarning && !setupValidation.isBlockedByUnassigned && (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  ⚠️ Team sizes differ by {setupValidation.sizeDifference} ({setupValidation.minSize}{" "}
+                  to {setupValidation.maxSize} members). You can still start or click Balance sizes.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleBalanceInSetup}
+                  className="rounded-lg bg-amber-600 px-3 py-1 text-white hover:bg-amber-700 transition cursor-pointer"
+                >
+                  Balance sizes
+                </button>
+              </div>
+            )}
 
             {/* Row 1: Winning Score & Number of Teams Cards */}
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -871,7 +1388,7 @@ export default function PaloseboRaceGame({
                 </div>
               </div>
 
-              {/* 02 Number of teams Card */}
+              {/* 02 Number of teams / Mode Card */}
               <div className="flex items-center justify-between rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm">
                 <div className="flex items-center gap-3.5">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-500">
@@ -879,61 +1396,69 @@ export default function PaloseboRaceGame({
                   </span>
                   <div>
                     <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                      Number of teams
+                      {participationMode === "individual" ? "Individual mode" : "Number of teams"}
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Choose 2 to 6 competing teams
+                      {participationMode === "individual"
+                        ? "Each student plays & scores on their own pole"
+                        : `Choose ${MIN_TEAMS} to ${MAX_TEAMS} competing teams`}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (teams.length > 2) handleSetTeamCount(teams.length - 1);
-                    }}
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition font-bold text-lg cursor-pointer active:scale-95"
-                  >
-                    -
-                  </button>
-
-                  <div className="text-center min-w-[56px] flex flex-col items-center">
-                    <input
-                      type="number"
-                      min={2}
-                      max={6}
-                      value={teams.length}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10);
-                        if (!isNaN(val)) {
-                          handleSetTeamCount(Math.min(6, Math.max(2, val)));
-                        }
+                {participationMode === "individual" ? (
+                  <span className="rounded-xl bg-[#e6f4ed] px-3.5 py-2 text-xs font-bold text-[#136445]">
+                    🏃 {teams.length} {teams.length === 1 ? "player" : "players"}
+                  </span>
+                ) : (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (teams.length > MIN_TEAMS) handleSetTeamCount(teams.length - 1);
                       }}
-                      className="w-14 bg-transparent text-2xl sm:text-3xl font-extrabold text-[#136445] text-center outline-none border-b border-transparent hover:border-slate-200 focus:border-[#136445]"
-                      title="Type number of teams (2 to 6)"
-                    />
-                    <span className="text-[10px] text-slate-400 font-semibold block -mt-1">
-                      teams
-                    </span>
-                  </div>
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition font-bold text-lg cursor-pointer active:scale-95"
+                    >
+                      -
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (teams.length < 6) handleSetTeamCount(teams.length + 1);
-                    }}
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition font-bold text-lg cursor-pointer active:scale-95"
-                  >
-                    +
-                  </button>
-                </div>
+                    <div className="text-center min-w-[56px] flex flex-col items-center">
+                      <input
+                        type="number"
+                        min={MIN_TEAMS}
+                        max={MAX_TEAMS}
+                        value={teams.length}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value, 10);
+                          if (!isNaN(val)) {
+                            handleSetTeamCount(Math.min(MAX_TEAMS, Math.max(MIN_TEAMS, val)));
+                          }
+                        }}
+                        className="w-14 bg-transparent text-2xl sm:text-3xl font-extrabold text-[#136445] text-center outline-none border-b border-transparent hover:border-slate-200 focus:border-[#136445]"
+                        title={`Type number of teams (${MIN_TEAMS} to ${MAX_TEAMS})`}
+                      />
+                      <span className="text-[10px] text-slate-400 font-semibold block -mt-1">
+                        teams
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (teams.length < MAX_TEAMS) handleSetTeamCount(teams.length + 1);
+                      }}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition font-bold text-lg cursor-pointer active:scale-95"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Row 2: Teams Card */}
             <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-wider text-[#0f766e]">
                     TEAMS
@@ -943,13 +1468,76 @@ export default function PaloseboRaceGame({
                   </h3>
                 </div>
 
-                <span className="rounded-full bg-[#e6f4ed] px-3 py-1 text-xs font-bold text-[#136445]">
-                  {teams.length} teams
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {participationMode === "teams" && initialParticipants.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleAutoAssignInSetup}
+                        className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 transition cursor-pointer"
+                      >
+                        🎲 Auto-assign randomly
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBalanceInSetup}
+                        className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 transition cursor-pointer"
+                      >
+                        ⚖️ Balance sizes
+                      </button>
+                    </>
+                  )}
+                  {initialParticipants.length > 0 && (
+                    <span className="rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-xs font-bold text-indigo-700">
+                      {initialParticipants.length}{" "}
+                      {initialParticipants.length === 1 ? "student" : "students"} in roster
+                      {gameSessionConfig?.sectionLabel ? ` · ${gameSessionConfig.sectionLabel}` : ""}
+                    </span>
+                  )}
+                  <span className="rounded-full bg-[#e6f4ed] px-3 py-1 text-xs font-bold text-[#136445]">
+                    {participationMode === "individual"
+                      ? `${teams.length} solo poles`
+                      : `${teams.length} teams`}
+                  </span>
+                </div>
               </div>
 
+              {/* Unassigned Pool in Teams Mode */}
+              {participationMode === "teams" && unassignedParticipants.length > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2">
+                  <p className="text-xs font-extrabold text-amber-900">
+                    Unassigned ({unassignedParticipants.length}) — assign each student to a team:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {unassignedParticipants.map((m) => (
+                      <div
+                        key={m.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-2xs"
+                      >
+                        <span>{m.name}</span>
+                        <select
+                          aria-label={`Assign ${m.name} to team`}
+                          value=""
+                          onChange={(e) =>
+                            handleMoveParticipantToTeam(m.id, e.target.value || null)
+                          }
+                          className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 outline-none cursor-pointer"
+                        >
+                          <option value="">Assign...</option>
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Team Cards Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
                 {teams.map((team, idx) => (
                   <div
                     key={team.id}
@@ -968,6 +1556,12 @@ export default function PaloseboRaceGame({
                           {String(idx + 1).padStart(2, "0")}
                         </span>
                         <div className="flex items-center gap-1.5">
+                          {participationMode === "teams" && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">
+                              {team.members.length}{" "}
+                              {team.members.length === 1 ? "member" : "members"}
+                            </span>
+                          )}
                           {/* Mini climber avatar */}
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
@@ -982,22 +1576,61 @@ export default function PaloseboRaceGame({
                             value={team.color}
                             onChange={(e) => updateTeam(idx, "color", e.target.value)}
                             className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent"
-                            title="Edit Team Color"
+                            title="Edit Color"
                           />
                         </div>
                       </div>
 
                       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-1">
-                        TEAM NAME
+                        {participationMode === "individual" ? "PLAYER" : "TEAM NAME"}
                       </p>
 
                       <input
                         type="text"
                         value={team.name}
+                        readOnly={participationMode === "individual" && initialParticipants.length > 0}
                         onChange={(e) => updateTeam(idx, "name", e.target.value)}
-                        placeholder={`Team ${idx + 1}`}
+                        placeholder={participationMode === "individual" ? `Player ${idx + 1}` : `Team ${idx + 1}`}
                         className="mt-0.5 w-full bg-transparent text-sm font-bold text-slate-800 outline-none focus:border-b focus:border-slate-400"
                       />
+
+                      {participationMode === "teams" && team.members.length > 0 && (
+                        <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-1.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Members ({team.members.length})
+                          </p>
+                          <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                            {team.members.map((m) => (
+                              <div
+                                key={m.id}
+                                className="flex items-center justify-between gap-1 rounded-md bg-slate-50 border border-slate-200/70 px-2 py-1 text-[11px]"
+                              >
+                                <span className="font-semibold text-slate-700 truncate">
+                                  {m.name}
+                                </span>
+                                <select
+                                  aria-label={`Move ${m.name} to team`}
+                                  value={team.id}
+                                  onChange={(e) =>
+                                    handleMoveParticipantToTeam(
+                                      m.id,
+                                      e.target.value === "__unassigned__" ? null : e.target.value
+                                    )
+                                  }
+                                  className="rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] font-bold text-slate-600 outline-none cursor-pointer max-w-[110px]"
+                                >
+                                  {teams.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.name}
+                                    </option>
+                                  ))}
+                                  <option value="__unassigned__">Unassigned</option>
+                                </select>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-3 flex items-center gap-1.5">
@@ -1254,8 +1887,8 @@ export default function PaloseboRaceGame({
               </div>
             </div>
 
-            {/* Centered Poles directly standing on the ground */}
-            <div className="relative flex flex-wrap justify-center items-end gap-4 sm:gap-8 md:gap-12 px-2 sm:px-6 max-w-6xl mx-auto w-full z-10 pb-4">
+            {/* Centered Poles directly standing on the ground (horizontally scrollable for 7–8 teams or solo poles) */}
+            <div className="relative flex flex-nowrap overflow-x-auto justify-start md:justify-center items-end gap-3 sm:gap-5 md:gap-6 px-2 sm:px-6 max-w-7xl mx-auto w-full z-10 pb-4">
               {teams.map((team, teamIdx) => {
                 const percentage = Math.min(100, Math.max(0, (team.score / targetScore) * 100));
 
@@ -1375,6 +2008,48 @@ export default function PaloseboRaceGame({
                 Reached the top of the pole and claimed the golden fiesta prize!
               </p>
 
+              {/* Automatic Assessment Grades Sync Banner */}
+              <div className="mt-5 mx-auto max-w-xl rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-xs text-slate-200 flex flex-wrap items-center justify-between gap-2">
+                {gradeSyncStatus === "syncing" && (
+                  <span className="font-semibold text-amber-300">
+                    Recording scores to Assessment Grades...
+                  </span>
+                )}
+                {gradeSyncStatus === "synced" && gradeSyncInfo && (
+                  <>
+                    <span className="font-semibold text-emerald-300 text-left">
+                      ✓ Recorded <strong>{gradeSyncInfo.activityTitle}</strong> ({gradeSyncInfo.recordedCount}{" "}
+                      {gradeSyncInfo.recordedCount === 1 ? "participant" : "participants"} · Max{" "}
+                      {gradeSyncInfo.maxPoints} pts)
+                    </span>
+                    <Link
+                      href={
+                        gradeSyncInfo.classId
+                          ? `/grades?section=${encodeURIComponent(String(gradeSyncInfo.classId))}&view=Assessments`
+                          : "/classes"
+                      }
+                      className="rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 font-bold text-emerald-200 hover:bg-emerald-500/30 transition"
+                    >
+                      View Grades
+                    </Link>
+                  </>
+                )}
+                {gradeSyncStatus === "error" && (
+                  <>
+                    <span className="font-semibold text-rose-300">
+                      Could not sync grades automatically.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={syncFinishedGameToGrades}
+                      className="rounded-lg bg-rose-500/20 border border-rose-400/40 px-3 py-1 font-bold text-rose-200 hover:bg-rose-500/30 transition cursor-pointer"
+                    >
+                      Retry Sync
+                    </button>
+                  </>
+                )}
+              </div>
+
               {/* Quick Actions */}
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                 <button
@@ -1466,6 +2141,77 @@ export default function PaloseboRaceGame({
           </div>
         )}
       </main>
+
+      {/* Mid-Game Move Student Between Teams Modal (before game ends) */}
+      {showLiveTeamsDrawer &&
+        stage !== "results" &&
+        participationMode === "teams" &&
+        initialParticipants.length > 0 && (
+          <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-2xl rounded-3xl border border-white/15 bg-slate-900 p-5 sm:p-6 text-slate-100 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div>
+                  <h3 className="font-heading text-lg font-black text-amber-300">
+                    Manage Active Teams
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Move students between teams before the game ends. Final team scores apply to members in each team at the end of the game.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLiveTeamsDrawer(false)}
+                  className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-slate-300 hover:bg-white/10 cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto pr-1">
+                {teams.map((team) => (
+                  <div
+                    key={team.id}
+                    className="rounded-2xl border border-white/10 bg-white/5 p-3.5 space-y-2"
+                    style={{ borderLeftWidth: 4, borderLeftColor: team.color }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-extrabold text-white">{team.name}</span>
+                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                        {team.score} pts · {team.members.length}{" "}
+                        {team.members.length === 1 ? "member" : "members"}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {team.members.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/60 px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="truncate font-semibold text-slate-200">{m.name}</span>
+                          <select
+                            aria-label={`Move ${m.name} to team`}
+                            value={team.id}
+                            onChange={(e) => handleMoveParticipantToTeam(m.id, e.target.value)}
+                            className="rounded border border-white/15 bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-slate-100 outline-none cursor-pointer"
+                          >
+                            {teams.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                      {team.members.length === 0 && (
+                        <p className="text-[11px] text-slate-500 italic">No members</p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 }

@@ -86,7 +86,9 @@ export async function GET() {
       WHERE se.student_id = ?
         AND se.status = 'active'
         AND a.deleted_at IS NULL
-        AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%'))`,
+        AND a.live_game_id IS NULL
+        AND a.activity_type != 'game'
+        AND (a.description IS NULL OR (a.description NOT LIKE '%"source":"classroom_gradebook"%' AND a.description NOT LIKE '%"source":"gradebook"%' AND a.description NOT LIKE '%"source":"live_game"%'))`,
       [userId]
     );
 
@@ -138,7 +140,8 @@ export async function GET() {
       const isClassroomPoints =
         typeof row.activity_description === 'string' &&
         (row.activity_description.includes('"source":"classroom_gradebook"') ||
-          row.activity_description.includes('"source":"gradebook"'));
+          row.activity_description.includes('"source":"gradebook"') ||
+          row.activity_description.includes('"source":"live_game"'));
       notifications.push({
         key,
         type: 'grade',

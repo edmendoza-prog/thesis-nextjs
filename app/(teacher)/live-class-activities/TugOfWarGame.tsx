@@ -1,16 +1,30 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import Link from "next/link";
 import { extractLessonText } from "@/lib/documentParser";
+import {
+  DEFAULT_TEAM_PRESETS,
+  MIN_TEAMS,
+  MAX_TEAMS,
+  autoAssignRandomly,
+  balanceTeamSizes,
+  validateTeamSetup,
+  type ParticipationMode,
+  type GameTeamAssignment,
+} from "@/lib/liveGameTeams";
+import type { LiveGameParticipantProp, LiveGameSessionConfigProp } from "./PaloseboRaceGame";
 
 // --- Types ---
 export interface TugTeam {
-  id: "red" | "blue";
+  id: string;
+  side: "red" | "blue";
   name: string;
   color: string;
   accent: string;
   avatar: string;
   members: string[];
+  rosterMembers: LiveGameParticipantProp[];
   correctAnswers: number;
   wrongAnswers: number;
 }
@@ -268,6 +282,110 @@ export interface TugConfiguredTeamProp {
   avatar?: string;
 }
 
+function buildInitialTugTeams(
+  participants: LiveGameParticipantProp[],
+  teamAssignments?: GameTeamAssignment[],
+  configuredTeams?: TugConfiguredTeamProp[],
+  initialStudents?: string[]
+): TugTeam[] {
+  const participantById = new Map<number, LiveGameParticipantProp>();
+  participants.forEach((p) => participantById.set(p.id, p));
+
+  if (teamAssignments && teamAssignments.length >= MIN_TEAMS) {
+    const claimed = new Set<number>();
+    return teamAssignments.slice(0, MAX_TEAMS).map((ta, idx) => {
+      const preset = DEFAULT_TEAM_PRESETS[idx % DEFAULT_TEAM_PRESETS.length];
+      const rosterMembers: LiveGameParticipantProp[] = [];
+      for (const sid of ta.memberIds || []) {
+        const p = participantById.get(Number(sid));
+        if (p && !claimed.has(p.id)) {
+          claimed.add(p.id);
+          rosterMembers.push(p);
+        }
+      }
+      const side: "red" | "blue" = idx % 2 === 0 ? "red" : "blue";
+      const color = ta.color || preset.color;
+      return {
+        id: ta.id || `team-${idx + 1}`,
+        side,
+        name: ta.name || preset.name,
+        color,
+        accent: color,
+        avatar: side === "red" ? "🔴" : "🔵",
+        members: rosterMembers.map((m) => m.name),
+        rosterMembers,
+        correctAnswers: 0,
+        wrongAnswers: 0,
+      };
+    });
+  }
+
+  if (configuredTeams && configuredTeams.length >= MIN_TEAMS) {
+    const count = Math.min(configuredTeams.length, MAX_TEAMS);
+    const buckets: LiveGameParticipantProp[][] = Array.from({ length: count }, () => []);
+    participants.forEach((p, idx) => {
+      buckets[idx % count].push(p);
+    });
+    return configuredTeams.slice(0, count).map((ct, idx) => {
+      const side: "red" | "blue" = idx % 2 === 0 ? "red" : "blue";
+      const rosterMembers = buckets[idx] || [];
+      return {
+        id: ct.id || `team-${idx + 1}`,
+        side,
+        name: ct.name || DEFAULT_TEAM_PRESETS[idx % DEFAULT_TEAM_PRESETS.length].name,
+        color: ct.color || DEFAULT_TEAM_PRESETS[idx % DEFAULT_TEAM_PRESETS.length].color,
+        accent: ct.accent || ct.color || "#fca5a5",
+        avatar: ct.avatar || (side === "red" ? "🔴" : "🔵"),
+        members: rosterMembers.map((m) => m.name),
+        rosterMembers,
+        correctAnswers: 0,
+        wrongAnswers: 0,
+      };
+    });
+  }
+
+  const redRoster = participants.filter((_, idx) => idx % 2 === 0);
+  const blueRoster = participants.filter((_, idx) => idx % 2 === 1);
+  const half = initialStudents ? Math.ceil(initialStudents.length / 2) : 0;
+
+  return [
+    {
+      id: "team-1",
+      side: "red",
+      name: configuredTeams?.[0]?.name || DEFAULT_TEAM_PRESETS[0].name,
+      color: configuredTeams?.[0]?.color || DEFAULT_TEAM_PRESETS[0].color,
+      accent: "#fca5a5",
+      avatar: "🔴",
+      members:
+        redRoster.length > 0
+          ? redRoster.map((m) => m.name)
+          : initialStudents
+          ? initialStudents.slice(0, half)
+          : ["Alex", "Maria", "Juan"],
+      rosterMembers: redRoster,
+      correctAnswers: 0,
+      wrongAnswers: 0,
+    },
+    {
+      id: "team-2",
+      side: "blue",
+      name: configuredTeams?.[1]?.name || DEFAULT_TEAM_PRESETS[1].name,
+      color: configuredTeams?.[1]?.color || DEFAULT_TEAM_PRESETS[1].color,
+      accent: "#93c5fd",
+      avatar: "🔵",
+      members:
+        blueRoster.length > 0
+          ? blueRoster.map((m) => m.name)
+          : initialStudents
+          ? initialStudents.slice(half)
+          : ["Gabriel", "Sophia", "Lucas"],
+      rosterMembers: blueRoster,
+      correctAnswers: 0,
+      wrongAnswers: 0,
+    },
+  ];
+}
+
 export default function TugOfWarGame({
   onClose,
   initialStudents,
@@ -275,6 +393,8 @@ export default function TugOfWarGame({
   initialTargetWinTugs,
   initialQuestions,
   initialStage,
+  gameSessionConfig,
+  onGameFinished,
 }: {
   onClose?: () => void;
   initialStudents?: string[];
@@ -282,68 +402,101 @@ export default function TugOfWarGame({
   initialTargetWinTugs?: number;
   initialQuestions?: TugQuestion[];
   initialStage?: TugGameStage;
+  gameSessionConfig?: LiveGameSessionConfigProp;
+  onGameFinished?: (gameId: number) => void;
 }) {
   const [stage, setStage] = useState<TugGameStage>(initialStage ?? "main-menu");
   const [targetWinTugs, setTargetWinTugs] = useState<number>(initialTargetWinTugs ?? 5);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [showLiveTeamsDrawer, setShowLiveTeamsDrawer] = useState<boolean>(false);
+
+  const initialParticipants = useMemo(
+    () => gameSessionConfig?.participants ?? [],
+    [gameSessionConfig?.participants]
+  );
+  const [participationMode, setParticipationMode] = useState<ParticipationMode>(
+    gameSessionConfig?.participationMode === "individual" ? "individual" : "teams"
+  );
 
   // Rope Position: 0 is centered. Positive is towards Red (Left), Negative is towards Blue (Right)
   const [ropePosition, setRopePosition] = useState<number>(0);
   const [lastPullDirection, setLastPullDirection] = useState<"red" | "blue" | null>(null);
   const [isPullingAnim, setIsPullingAnim] = useState<boolean>(false);
 
-  // Teams: Red (Left) vs Blue (Right)
-  const [teamRed, setTeamRed] = useState<TugTeam>(() => {
-    if (configuredTeams && configuredTeams.length >= 1) {
-      return {
-        id: "red",
-        name: configuredTeams[0].name || "Team Red Dragons",
-        color: configuredTeams[0].color || "#ef4444",
-        accent: configuredTeams[0].accent || "#fca5a5",
-        avatar: configuredTeams[0].avatar || "🔴",
-        members: initialStudents ? initialStudents.slice(0, Math.ceil(initialStudents.length / 2)) : ["Alex", "Maria", "Juan"],
-        correctAnswers: 0,
-        wrongAnswers: 0,
-      };
-    }
-    const half = initialStudents ? Math.ceil(initialStudents.length / 2) : 0;
-    return {
-      id: "red",
-      name: "Team Red Dragons",
-      color: "#ef4444",
-      accent: "#fca5a5",
-      avatar: "🔴",
-      members: initialStudents ? initialStudents.slice(0, half) : ["Alex", "Maria", "Juan"],
-      correctAnswers: 0,
-      wrongAnswers: 0,
-    };
-  });
+  // 2–8 Teams state (index 0 = Left/Red captain on rope, index 1 = Right/Blue captain on rope)
+  const [teams, setTeams] = useState<TugTeam[]>(() =>
+    buildInitialTugTeams(
+      gameSessionConfig?.participants ?? [],
+      gameSessionConfig?.teamAssignments,
+      configuredTeams,
+      initialStudents
+    )
+  );
 
-  const [teamBlue, setTeamBlue] = useState<TugTeam>(() => {
-    if (configuredTeams && configuredTeams.length >= 2) {
-      return {
-        id: "blue",
-        name: configuredTeams[1].name || "Team Blue Sharks",
-        color: configuredTeams[1].color || "#3b82f6",
-        accent: configuredTeams[1].accent || "#93c5fd",
-        avatar: configuredTeams[1].avatar || "🔵",
-        members: initialStudents ? initialStudents.slice(Math.ceil(initialStudents.length / 2)) : ["Gabriel", "Sophia", "Lucas"],
-        correctAnswers: 0,
-        wrongAnswers: 0,
-      };
-    }
-    const half = initialStudents ? Math.ceil(initialStudents.length / 2) : 0;
-    return {
-      id: "blue",
-      name: "Team Blue Sharks",
-      color: "#3b82f6",
-      accent: "#93c5fd",
-      avatar: "🔵",
-      members: initialStudents ? initialStudents.slice(half) : ["Gabriel", "Sophia", "Lucas"],
-      correctAnswers: 0,
-      wrongAnswers: 0,
-    };
-  });
+  // Individual mode per-student stats
+  const [individualStats, setIndividualStats] = useState<
+    Record<number, { correct: number; wrong: number }>
+  >({});
+
+  const teamRed = teams[0] || {
+    id: "team-1",
+    side: "red" as const,
+    name: "Red Rockets",
+    color: "#ef4444",
+    accent: "#fca5a5",
+    avatar: "🔴",
+    members: [],
+    rosterMembers: [],
+    correctAnswers: 0,
+    wrongAnswers: 0,
+  };
+  const teamBlue = teams[1] || {
+    id: "team-2",
+    side: "blue" as const,
+    name: "Blue Bolts",
+    color: "#3b82f6",
+    accent: "#93c5fd",
+    avatar: "🔵",
+    members: [],
+    rosterMembers: [],
+    correctAnswers: 0,
+    wrongAnswers: 0,
+  };
+
+  const unassignedParticipants = useMemo(() => {
+    if (participationMode !== "teams" || initialParticipants.length === 0) return [];
+    const assigned = new Set<number>();
+    teams.forEach((t) => t.rosterMembers.forEach((m) => assigned.add(m.id)));
+    return initialParticipants.filter((p) => !assigned.has(p.id));
+  }, [participationMode, initialParticipants, teams]);
+
+  const setupValidation = useMemo(() => {
+    return validateTeamSetup(
+      participationMode,
+      teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        memberIds: t.rosterMembers.map((m) => m.id),
+      })),
+      initialParticipants.map((p) => p.id)
+    );
+  }, [participationMode, teams, initialParticipants]);
+
+  // Live Game Session & Automatic Grade Sync State
+  const sessionIdRef = useRef<number | null>(gameSessionConfig?.gameId ?? null);
+  const sessionPromiseRef = useRef<Promise<number | null> | null>(null);
+  const hasFinishedOnceRef = useRef<boolean>(false);
+  const syncedRunKeyRef = useRef<string | null>(null);
+  const [runSequence, setRunSequence] = useState<number>(0);
+  const [gradeSyncStatus, setGradeSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
+  const [gradeSyncInfo, setGradeSyncInfo] = useState<{
+    activityTitle: string;
+    recordedCount: number;
+    maxPoints: number;
+    classGradeAverage: number;
+    classId: number;
+  } | null>(null);
 
   // Questions (loaded strictly from question sets)
   const [questions, setQuestions] = useState<TugQuestion[]>(() => {
@@ -534,38 +687,324 @@ export default function TugOfWarGame({
     setCurrentQuestionIndex((prev) => (prev + 1) % questions.length);
   };
 
-  // Handle Answer Action
-  const handleAnswerResult = (answeringTeam: "red" | "blue", isCorrect: boolean) => {
+  const handleSetTeamCount = (count: number) => {
+    sfx.playClick();
+    if (participationMode !== "teams") return;
+    if (count < MIN_TEAMS || count > MAX_TEAMS) return;
+    setTeams((prev) => {
+      if (count === prev.length) return prev;
+      if (count > prev.length) {
+        const usedNames = new Set(prev.map((t) => t.name.toLowerCase()));
+        const usedIds = new Set(prev.map((t) => t.id));
+        const next = [...prev];
+        while (next.length < count) {
+          const preset =
+            DEFAULT_TEAM_PRESETS.find((p) => !usedNames.has(p.name.toLowerCase())) ||
+            DEFAULT_TEAM_PRESETS[next.length % DEFAULT_TEAM_PRESETS.length];
+          let n = next.length + 1;
+          let candidateId = `team-${n}`;
+          while (usedIds.has(candidateId)) {
+            n++;
+            candidateId = `team-${n}`;
+          }
+          usedIds.add(candidateId);
+          usedNames.add(preset.name.toLowerCase());
+          const side: "red" | "blue" = next.length % 2 === 0 ? "red" : "blue";
+          next.push({
+            id: candidateId,
+            side,
+            name: preset.name,
+            color: preset.color,
+            accent: preset.color,
+            avatar: side === "red" ? "🔴" : "🔵",
+            members: [],
+            rosterMembers: [],
+            correctAnswers: 0,
+            wrongAnswers: 0,
+          });
+        }
+        return next;
+      }
+      return prev.slice(0, count);
+    });
+  };
+
+  const handleMoveParticipantToTeam = (studentId: number, targetTeamId: string | null) => {
+    sfx.playClick();
+    if (participationMode !== "teams") return;
+    const participant =
+      initialParticipants.find((p) => p.id === studentId) ||
+      teams.flatMap((t) => t.rosterMembers).find((p) => p.id === studentId);
+    if (!participant) return;
+
+    setTeams((prev) =>
+      prev.map((t) => {
+        const without = t.rosterMembers.filter((m) => m.id !== studentId);
+        const nextRoster =
+          targetTeamId && t.id === targetTeamId ? [...without, participant] : without;
+        return {
+          ...t,
+          rosterMembers: nextRoster,
+          members: nextRoster.map((m) => m.name),
+        };
+      })
+    );
+  };
+
+  const handleAutoAssignInSetup = () => {
+    sfx.playClick();
+    if (participationMode !== "teams" || initialParticipants.length === 0) return;
+    const participantMap = new Map(initialParticipants.map((p) => [p.id, p]));
+    const assigned = autoAssignRandomly(
+      teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        memberIds: t.rosterMembers.map((m) => m.id),
+      })),
+      initialParticipants.map((p) => p.id)
+    );
+    setTeams((prev) =>
+      prev.map((team, idx) => {
+        const rosterMembers = (assigned[idx]?.memberIds || [])
+          .map((id) => participantMap.get(id))
+          .filter((p): p is LiveGameParticipantProp => Boolean(p));
+        return {
+          ...team,
+          rosterMembers,
+          members: rosterMembers.map((m) => m.name),
+        };
+      })
+    );
+  };
+
+  const handleBalanceInSetup = () => {
+    sfx.playClick();
+    if (participationMode !== "teams" || initialParticipants.length === 0) return;
+    const participantMap = new Map(initialParticipants.map((p) => [p.id, p]));
+    const balanced = balanceTeamSizes(
+      teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
+        memberIds: t.rosterMembers.map((m) => m.id),
+      })),
+      initialParticipants.map((p) => p.id)
+    );
+    setTeams((prev) =>
+      prev.map((team, idx) => {
+        const rosterMembers = (balanced[idx]?.memberIds || [])
+          .map((id) => participantMap.get(id))
+          .filter((p): p is LiveGameParticipantProp => Boolean(p));
+        return {
+          ...team,
+          rosterMembers,
+          members: rosterMembers.map((m) => m.name),
+        };
+      })
+    );
+  };
+
+  const updateTeamField = (teamId: string, field: "name" | "color", value: string) => {
+    setTeams((prev) =>
+      prev.map((t) =>
+        t.id === teamId
+          ? {
+              ...t,
+              [field]: value,
+              ...(field === "color" ? { accent: value } : {}),
+            }
+          : t
+      )
+    );
+  };
+
+  const startLiveSessionOnServer = useCallback(async (forceNewSession: boolean) => {
+    const allParticipantIds =
+      initialParticipants.length > 0
+        ? initialParticipants.map((p) => p.id)
+        : teams.flatMap((t) => t.rosterMembers.map((m) => m.id));
+    const existingId = forceNewSession ? null : sessionIdRef.current;
+    if (forceNewSession) {
+      sessionIdRef.current = null;
+    }
+
+    const teamsPayload =
+      participationMode === "teams"
+        ? teams.map((t) => ({
+            id: t.id,
+            name: t.name,
+            color: t.color,
+            memberIds: t.rosterMembers.map((m) => m.id),
+          }))
+        : [];
+
+    const p = (async (): Promise<number | null> => {
+      try {
+        const res = await fetch("/api/teacher/live-games", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gameId: existingId ?? undefined,
+            setId: gameSessionConfig?.setId,
+            title: gameSessionConfig?.setTitle || "Tug of War Quiz",
+            sessionName: `Tug of War: ${gameSessionConfig?.setTitle || "Live Quiz"}`,
+            classId: gameSessionConfig?.classId,
+            gameType: "team",
+            participationMode,
+            teams: teamsPayload,
+            participantIds: allParticipantIds,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.id) {
+          sessionIdRef.current = Number(data.id);
+          return Number(data.id);
+        }
+      } catch {
+        // Will resolve on finish if offline at start
+      }
+      return sessionIdRef.current;
+    })();
+
+    sessionPromiseRef.current = p;
+    return p;
+  }, [teams, participationMode, initialParticipants, gameSessionConfig]);
+
+  const syncFinishedGameToGrades = useCallback(async () => {
+    setGradeSyncStatus("syncing");
+    try {
+      if (sessionPromiseRef.current) {
+        await sessionPromiseRef.current;
+      }
+
+      const computedMaxPoints =
+        participationMode === "individual"
+          ? Math.max(
+              targetWinTugs,
+              ...initialParticipants.map((p) => individualStats[p.id]?.correct || 0)
+            )
+          : Math.max(targetWinTugs, ...teams.map((t) => t.correctAnswers));
+
+      const scores =
+        participationMode === "individual"
+          ? initialParticipants.map((p) => ({
+              studentId: p.id,
+              score: Math.max(
+                0,
+                Math.min(computedMaxPoints, individualStats[p.id]?.correct || 0)
+              ),
+            }))
+          : teams.flatMap((t) =>
+              t.rosterMembers.map((m) => ({
+                studentId: m.id,
+                score: Math.max(0, Math.min(computedMaxPoints, t.correctAnswers)),
+              }))
+            );
+
+      const teamsPayload =
+        participationMode === "teams"
+          ? teams.map((t) => ({
+              id: t.id,
+              name: t.name,
+              color: t.color,
+              score: Math.max(0, Math.min(computedMaxPoints, t.correctAnswers)),
+              memberIds: t.rosterMembers.map((m) => m.id),
+            }))
+          : undefined;
+
+      const res = await fetch("/api/teacher/live-games/finish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gameId: sessionIdRef.current ?? undefined,
+          classId: gameSessionConfig?.classId,
+          setId: gameSessionConfig?.setId,
+          setTitle: gameSessionConfig?.setTitle || "Tug of War Quiz",
+          gameType: "team",
+          participationMode,
+          teams: teamsPayload,
+          maxPoints: computedMaxPoints,
+          scores,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to record grades");
+      }
+
+      const resolvedId = Number(data.gameId);
+      if (resolvedId > 0) {
+        sessionIdRef.current = resolvedId;
+        hasFinishedOnceRef.current = true;
+        onGameFinished?.(resolvedId);
+      }
+      setGradeSyncInfo({
+        activityTitle: String(data.activityTitle || `Live Game: ${gameSessionConfig?.setTitle || "Tug of War Quiz"}`),
+        recordedCount: Number(data.recordedParticipantsCount ?? scores.length),
+        maxPoints: Number(data.maxPoints ?? computedMaxPoints),
+        classGradeAverage: Number(data.classGradeAverage ?? 0),
+        classId: Number(data.classId ?? gameSessionConfig?.classId ?? 0),
+      });
+      setGradeSyncStatus("synced");
+    } catch (err) {
+      console.error("Failed to sync Tug of War results to Assessment Grades:", err);
+      setGradeSyncStatus("error");
+    }
+  }, [targetWinTugs, teams, participationMode, initialParticipants, individualStats, gameSessionConfig, onGameFinished]);
+
+  useEffect(() => {
+    if (stage !== "results") return;
+    const runKey = `run-${runSequence}`;
+    if (syncedRunKeyRef.current === runKey) return;
+    syncedRunKeyRef.current = runKey;
+    syncFinishedGameToGrades();
+  }, [stage, runSequence, syncFinishedGameToGrades]);
+
+  const handleStartMatch = () => {
+    if (!setupValidation.canStartGame) return;
+    sfx.playWhistle();
+    setShowLiveTeamsDrawer(false);
+    setRopePosition(0);
+    setWinnerTeam(null);
     setShowAnswer(false);
+    setCurrentQuestionIndex(0);
+    setActiveTurn("red");
+    setTeams((prev) => prev.map((t) => ({ ...t, correctAnswers: 0, wrongAnswers: 0 })));
+    setIndividualStats({});
+    setGradeSyncStatus("idle");
+    setGradeSyncInfo(null);
+    setRunSequence((prev) => prev + 1);
+    startLiveSessionOnServer(hasFinishedOnceRef.current);
+    setStage("arena");
+  };
+
+  // Handle Answer Action for any of the 2–8 teams
+  const handleAnswerResult = (teamId: string, isCorrect: boolean) => {
+    setShowAnswer(false);
+    const targetTeam = teams.find((t) => t.id === teamId) || teamRed;
+    const ropeSide = targetTeam.side;
 
     if (isCorrect) {
       sfx.playCorrect();
       setTimeout(() => sfx.playTug(), 150);
       setIsPullingAnim(true);
-      setLastPullDirection(answeringTeam);
+      setLastPullDirection(ropeSide);
 
-      // Positive = pull left (Red), Negative = pull right (Blue)
-      const delta = answeringTeam === "red" ? 1 : -1;
+      const delta = ropeSide === "red" ? 1 : -1;
       const nextPos = ropePosition + delta;
       setRopePosition(nextPos);
 
-      if (answeringTeam === "red") {
-        setTeamRed((prev) => ({
-          ...prev,
-          correctAnswers: prev.correctAnswers + 1,
-        }));
-      } else {
-        setTeamBlue((prev) => ({
-          ...prev,
-          correctAnswers: prev.correctAnswers + 1,
-        }));
-      }
+      const nextCorrect = targetTeam.correctAnswers + 1;
+      setTeams((prev) =>
+        prev.map((t) =>
+          t.id === targetTeam.id ? { ...t, correctAnswers: t.correctAnswers + 1 } : t
+        )
+      );
 
-      // Check win condition
-      if (Math.abs(nextPos) >= targetWinTugs) {
+      if (Math.abs(nextPos) >= targetWinTugs || nextCorrect >= targetWinTugs) {
         setTimeout(() => {
-          const winner = nextPos > 0 ? teamRed : teamBlue;
-          setWinnerTeam(winner);
+          setWinnerTeam({ ...targetTeam, correctAnswers: nextCorrect });
           sfx.playVictory();
           setStage("results");
         }, 600);
@@ -573,39 +1012,94 @@ export default function TugOfWarGame({
         setTimeout(() => {
           setIsPullingAnim(false);
           setActiveTurn((prev) => (prev === "red" ? "blue" : "red"));
-          setCurrentQuestionIndex((prev) => (prev + 1) % questions.length);
+          if (questions.length > 0) {
+            setCurrentQuestionIndex((prev) => (prev + 1) % questions.length);
+          }
         }, 500);
       }
     } else {
-      // Wrong answer
       sfx.playSlip();
-      if (answeringTeam === "red") {
-        setTeamRed((prev) => ({
-          ...prev,
-          wrongAnswers: prev.wrongAnswers + 1,
-        }));
-      } else {
-        setTeamBlue((prev) => ({
-          ...prev,
-          wrongAnswers: prev.wrongAnswers + 1,
-        }));
-      }
+      setTeams((prev) =>
+        prev.map((t) =>
+          t.id === targetTeam.id ? { ...t, wrongAnswers: t.wrongAnswers + 1 } : t
+        )
+      );
       setActiveTurn((prev) => (prev === "red" ? "blue" : "red"));
-      setCurrentQuestionIndex((prev) => (prev + 1) % questions.length);
+      if (questions.length > 0) {
+        setCurrentQuestionIndex((prev) => (prev + 1) % questions.length);
+      }
+    }
+  };
+
+  // Handle Individual Student Answer Action
+  const handleIndividualAnswerResult = (
+    participant: LiveGameParticipantProp,
+    idx: number,
+    isCorrect: boolean
+  ) => {
+    setShowAnswer(false);
+    const ropeSide: "red" | "blue" = idx % 2 === 0 ? "red" : "blue";
+
+    if (isCorrect) {
+      sfx.playCorrect();
+      setTimeout(() => sfx.playTug(), 150);
+      setIsPullingAnim(true);
+      setLastPullDirection(ropeSide);
+
+      const delta = ropeSide === "red" ? 1 : -1;
+      const nextPos = Math.max(-targetWinTugs, Math.min(targetWinTugs, ropePosition + delta));
+      setRopePosition(nextPos);
+
+      const prevStat = individualStats[participant.id] || { correct: 0, wrong: 0 };
+      const nextCorrect = prevStat.correct + 1;
+      setIndividualStats((prev) => ({
+        ...prev,
+        [participant.id]: { ...prevStat, correct: nextCorrect },
+      }));
+
+      if (nextCorrect >= targetWinTugs) {
+        setTimeout(() => {
+          setWinnerTeam({
+            id: `student-${participant.id}`,
+            side: ropeSide,
+            name: participant.name,
+            color: ropeSide === "red" ? "#ef4444" : "#3b82f6",
+            accent: ropeSide === "red" ? "#fca5a5" : "#93c5fd",
+            avatar: "🏅",
+            members: [participant.name],
+            rosterMembers: [participant],
+            correctAnswers: nextCorrect,
+            wrongAnswers: prevStat.wrong,
+          });
+          sfx.playVictory();
+          setStage("results");
+        }, 600);
+      } else {
+        setTimeout(() => {
+          setIsPullingAnim(false);
+          setActiveTurn((prev) => (prev === "red" ? "blue" : "red"));
+          if (questions.length > 0) {
+            setCurrentQuestionIndex((prev) => (prev + 1) % questions.length);
+          }
+        }, 500);
+      }
+    } else {
+      sfx.playSlip();
+      const prevStat = individualStats[participant.id] || { correct: 0, wrong: 0 };
+      setIndividualStats((prev) => ({
+        ...prev,
+        [participant.id]: { ...prevStat, wrong: prevStat.wrong + 1 },
+      }));
+      setActiveTurn((prev) => (prev === "red" ? "blue" : "red"));
+      if (questions.length > 0) {
+        setCurrentQuestionIndex((prev) => (prev + 1) % questions.length);
+      }
     }
   };
 
   // Reset Game
   const handleResetGame = () => {
-    sfx.playClick();
-    setRopePosition(0);
-    setWinnerTeam(null);
-    setShowAnswer(false);
-    setCurrentQuestionIndex(0);
-    setActiveTurn("red");
-    setTeamRed((prev) => ({ ...prev, correctAnswers: 0, wrongAnswers: 0 }));
-    setTeamBlue((prev) => ({ ...prev, correctAnswers: 0, wrongAnswers: 0 }));
-    setStage("arena");
+    handleStartMatch();
   };
 
   // Calculate percentages for rope displacement
@@ -671,14 +1165,55 @@ export default function TugOfWarGame({
             </button>
           )}
 
+          {/* Mid-Game Team Move Button (before match ends, in Teams mode) */}
+          {stage === "arena" &&
+            participationMode === "teams" &&
+            initialParticipants.length > 0 && (
+              <button
+                onClick={() => {
+                  sfx.playClick();
+                  setShowLiveTeamsDrawer((prev) => !prev);
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3 py-1.5 text-xs font-bold text-indigo-200 transition hover:bg-indigo-500/30 cursor-pointer"
+              >
+                <span>👥 Teams</span>
+              </button>
+            )}
+
           {/* End Match button during arena */}
           {stage === "arena" && (
             <button
               onClick={() => {
                 sfx.playClick();
                 if (confirm("End the match now and see the current leader?")) {
-                  const leader = ropePosition >= 0 ? teamRed : teamBlue;
-                  setWinnerTeam(leader);
+                  setShowLiveTeamsDrawer(false);
+                  if (participationMode === "individual" && initialParticipants.length > 0) {
+                    const sortedPlayers = [...initialParticipants].sort(
+                      (a, b) =>
+                        (individualStats[b.id]?.correct || 0) -
+                        (individualStats[a.id]?.correct || 0)
+                    );
+                    const top = sortedPlayers[0];
+                    setWinnerTeam({
+                      id: `student-${top.id}`,
+                      side: "red",
+                      name: top.name,
+                      color: "#f59e0b",
+                      accent: "#fcd34d",
+                      avatar: "🏅",
+                      members: [top.name],
+                      rosterMembers: [top],
+                      correctAnswers: individualStats[top.id]?.correct || 0,
+                      wrongAnswers: individualStats[top.id]?.wrong || 0,
+                    });
+                  } else {
+                    const sortedTeams = [...teams].sort(
+                      (a, b) => b.correctAnswers - a.correctAnswers
+                    );
+                    const leader =
+                      sortedTeams[0] || (ropePosition >= 0 ? teamRed : teamBlue);
+                    setWinnerTeam(leader);
+                  }
                   sfx.playVictory();
                   setStage("results");
                 }
@@ -860,14 +1395,47 @@ export default function TugOfWarGame({
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                {initialParticipants.length > 0 && (
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.playClick();
+                        setParticipationMode("individual");
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        participationMode === "individual"
+                          ? "bg-[#136445] text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Individual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.playClick();
+                        setParticipationMode("teams");
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        participationMode === "teams"
+                          ? "bg-[#136445] text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Teams (2–8)
+                    </button>
+                  </div>
+                )}
                 <button
-                  onClick={() => {
-                    sfx.playWhistle();
-                    setRopePosition(0);
-                    setStage("arena");
-                  }}
-                  disabled={questions.length === 0}
+                  onClick={handleStartMatch}
+                  disabled={questions.length === 0 || !setupValidation.canStartGame}
+                  title={
+                    !setupValidation.canStartGame
+                      ? `Assign all ${unassignedParticipants.length} unassigned student(s) before starting`
+                      : undefined
+                  }
                   className="flex items-center justify-center gap-2 rounded-2xl bg-[#136445] hover:bg-[#0e4d35] text-white font-bold text-sm px-6 py-3 shadow-md shadow-[#136445]/20 transition-all duration-200 hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <span className="text-base">🚀</span>
@@ -875,6 +1443,39 @@ export default function TugOfWarGame({
                 </button>
               </div>
             </div>
+
+            {setupValidation.isBlockedByUnassigned && (
+              <div className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  ⚠️ {unassignedParticipants.length}{" "}
+                  {unassignedParticipants.length === 1 ? "student is" : "students are"} unassigned.
+                  Assign every student to a team before starting the match.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleBalanceInSetup}
+                  className="rounded-lg bg-rose-600 px-3 py-1 text-white hover:bg-rose-700 transition cursor-pointer"
+                >
+                  Assign &amp; Balance Now
+                </button>
+              </div>
+            )}
+
+            {setupValidation.hasSizeImbalanceWarning && !setupValidation.isBlockedByUnassigned && (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  ⚠️ Team sizes differ by {setupValidation.sizeDifference} ({setupValidation.minSize}{" "}
+                  to {setupValidation.maxSize} members). You can still start or click Balance sizes.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleBalanceInSetup}
+                  className="rounded-lg bg-amber-600 px-3 py-1 text-white hover:bg-amber-700 transition cursor-pointer"
+                >
+                  Balance sizes
+                </button>
+              </div>
+            )}
 
             {/* Row 1: Winning Score & Team Balance Cards */}
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -939,7 +1540,7 @@ export default function TugOfWarGame({
                 </div>
               </div>
 
-              {/* 02 Match Format Card */}
+              {/* 02 Match Format / Team Count Card */}
               <div className="flex items-center justify-between rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm">
                 <div className="flex items-center gap-3.5">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-500">
@@ -947,113 +1548,251 @@ export default function TugOfWarGame({
                   </span>
                   <div>
                     <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                      Match format
+                      {participationMode === "individual" ? "Individual mode" : "Number of teams"}
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      1v1 Head-to-Head classroom battle
+                      {participationMode === "individual"
+                        ? "Each student earns their own score"
+                        : `Choose ${MIN_TEAMS} to ${MAX_TEAMS} competing teams`}
                     </p>
                   </div>
                 </div>
 
-                <span className="rounded-xl bg-emerald-50 border border-emerald-300/80 px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-xs">
-                  ⚔️ 2-Team Duel
-                </span>
+                {participationMode === "individual" ? (
+                  <span className="rounded-xl bg-emerald-50 border border-emerald-300/80 px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-xs">
+                    🏃 {initialParticipants.length} Players
+                  </span>
+                ) : (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (teams.length > MIN_TEAMS) handleSetTeamCount(teams.length - 1);
+                      }}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition font-bold text-lg cursor-pointer active:scale-95"
+                    >
+                      -
+                    </button>
+                    <div className="text-center min-w-[56px] flex flex-col items-center">
+                      <span className="text-2xl sm:text-3xl font-extrabold text-[#136445]">
+                        {teams.length}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-semibold block -mt-1">
+                        teams
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (teams.length < MAX_TEAMS) handleSetTeamCount(teams.length + 1);
+                      }}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition font-bold text-lg cursor-pointer active:scale-95"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Row 2: Teams Card */}
+            {/* Row 2: Teams / Players Card */}
             <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-wider text-[#0f766e]">
-                    TEAMS
+                    {participationMode === "individual" ? "PLAYERS" : "TEAMS"}
                   </p>
                   <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
                     Meet the challengers
                   </h3>
                 </div>
 
-                <span className="rounded-full bg-[#e6f4ed] px-3 py-1 text-xs font-bold text-[#136445]">
-                  2 teams
-                </span>
-              </div>
-
-              {/* Team Cards Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Team Red */}
-                <div
-                  className="relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:shadow-sm"
-                  style={{
-                    borderLeftWidth: 4,
-                    borderLeftColor: "#ef4444",
-                  }}
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-red-500">01</span>
-                      <span className="rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-xs font-bold text-red-600">
-                        Left Side
-                      </span>
-                    </div>
-
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-2">
-                      TEAM RED NAME
-                    </p>
-
-                    <input
-                      type="text"
-                      value={teamRed.name}
-                      onChange={(e) => setTeamRed({ ...teamRed, name: e.target.value })}
-                      placeholder="Team Red Dragons"
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm font-bold text-slate-800 outline-none transition focus:border-red-500 focus:bg-white"
-                    />
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-1.5 pt-2 border-t border-slate-100">
-                    <span className="h-2 w-2 rounded-full inline-block bg-red-500" />
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      Left Zone (Pull Left)
+                <div className="flex flex-wrap items-center gap-2">
+                  {participationMode === "teams" && initialParticipants.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleAutoAssignInSetup}
+                        className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 transition cursor-pointer"
+                      >
+                        🎲 Auto-assign randomly
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBalanceInSetup}
+                        className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 transition cursor-pointer"
+                      >
+                        ⚖️ Balance sizes
+                      </button>
+                    </>
+                  )}
+                  {initialParticipants.length > 0 && (
+                    <span className="rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-xs font-bold text-indigo-700">
+                      {initialParticipants.length}{" "}
+                      {initialParticipants.length === 1 ? "student" : "students"} in roster
+                      {gameSessionConfig?.sectionLabel ? ` · ${gameSessionConfig.sectionLabel}` : ""}
                     </span>
-                  </div>
-                </div>
-
-                {/* Team Blue */}
-                <div
-                  className="relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:shadow-sm"
-                  style={{
-                    borderLeftWidth: 4,
-                    borderLeftColor: "#3b82f6",
-                  }}
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-blue-500">02</span>
-                      <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-xs font-bold text-blue-600">
-                        Right Side
-                      </span>
-                    </div>
-
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-2">
-                      TEAM BLUE NAME
-                    </p>
-
-                    <input
-                      type="text"
-                      value={teamBlue.name}
-                      onChange={(e) => setTeamBlue({ ...teamBlue, name: e.target.value })}
-                      placeholder="Team Blue Sharks"
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm font-bold text-slate-800 outline-none transition focus:border-blue-500 focus:bg-white"
-                    />
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-1.5 pt-2 border-t border-slate-100">
-                    <span className="h-2 w-2 rounded-full inline-block bg-blue-500" />
-                    <span className="text-[11px] text-slate-500 font-medium">
-                      Right Zone (Pull Right)
-                    </span>
-                  </div>
+                  )}
+                  <span className="rounded-full bg-[#e6f4ed] px-3 py-1 text-xs font-bold text-[#136445]">
+                    {participationMode === "individual"
+                      ? "Solo Scoring"
+                      : `${teams.length} teams`}
+                  </span>
                 </div>
               </div>
+
+              {participationMode === "individual" ? (
+                <div className="flex flex-wrap gap-2">
+                  {initialParticipants.length > 0 ? (
+                    initialParticipants.map((p) => (
+                      <span
+                        key={p.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800"
+                      >
+                        <span>🏃</span>
+                        <span>{p.name}</span>
+                      </span>
+                    ))
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      Add students on the Set Editor to track individual player scores.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Unassigned Pool */}
+                  {unassignedParticipants.length > 0 && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2">
+                      <p className="text-xs font-extrabold text-amber-900">
+                        Unassigned ({unassignedParticipants.length}) — assign each student to a team:
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {unassignedParticipants.map((m) => (
+                          <div
+                            key={m.id}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-2xs"
+                          >
+                            <span>{m.name}</span>
+                            <select
+                              aria-label={`Assign ${m.name} to team`}
+                              value=""
+                              onChange={(e) =>
+                                handleMoveParticipantToTeam(m.id, e.target.value || null)
+                              }
+                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 outline-none cursor-pointer"
+                            >
+                              <option value="">Assign...</option>
+                              {teams.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Team Cards Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {teams.map((t, idx) => (
+                      <div
+                        key={t.id}
+                        className="relative flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:shadow-sm"
+                        style={{
+                          borderLeftWidth: 4,
+                          borderLeftColor: t.color,
+                        }}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold" style={{ color: t.color }}>
+                              {String(idx + 1).padStart(2, "0")}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                                {t.rosterMembers.length}{" "}
+                                {t.rosterMembers.length === 1 ? "member" : "members"}
+                              </span>
+                              <input
+                                type="color"
+                                value={t.color}
+                                onChange={(e) => updateTeamField(t.id, "color", e.target.value)}
+                                className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent"
+                                title="Edit Team Color"
+                              />
+                            </div>
+                          </div>
+
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-2">
+                            TEAM NAME
+                          </p>
+
+                          <input
+                            type="text"
+                            value={t.name}
+                            onChange={(e) => updateTeamField(t.id, "name", e.target.value)}
+                            placeholder={`Team ${idx + 1}`}
+                            className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm font-bold text-slate-800 outline-none transition focus:border-slate-500 focus:bg-white"
+                          />
+
+                          {t.rosterMembers.length > 0 && (
+                            <div className="mt-3 pt-2 border-t border-slate-100 space-y-1">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Players ({t.rosterMembers.length})
+                              </p>
+                              <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                                {t.rosterMembers.map((m) => (
+                                  <div
+                                    key={m.id}
+                                    className="flex items-center justify-between gap-1 rounded-md bg-slate-50 border border-slate-200/70 px-2 py-1 text-[11px]"
+                                  >
+                                    <span className="font-semibold text-slate-700 truncate">
+                                      {m.name}
+                                    </span>
+                                    <select
+                                      aria-label={`Move ${m.name} to team`}
+                                      value={t.id}
+                                      onChange={(e) =>
+                                        handleMoveParticipantToTeam(
+                                          m.id,
+                                          e.target.value === "__unassigned__"
+                                            ? null
+                                            : e.target.value
+                                        )
+                                      }
+                                      className="rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] font-bold text-slate-600 outline-none cursor-pointer max-w-[110px]"
+                                    >
+                                      {teams.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>
+                                          {opt.name}
+                                        </option>
+                                      ))}
+                                      <option value="__unassigned__">Unassigned</option>
+                                    </select>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-4 flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                          <span
+                            className="h-2 w-2 rounded-full inline-block"
+                            style={{ backgroundColor: t.color }}
+                          />
+                          <span className="text-[11px] text-slate-500 font-medium">
+                            {t.side === "red" ? "Pulls Left Zone" : "Pulls Right Zone"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Row 3: Question Bank Card */}
@@ -1479,50 +2218,88 @@ export default function TugOfWarGame({
                 )}
               </div>
 
-              {/* Action Buttons for Red and Blue Teams */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 pt-2">
-                {/* Team Red Result Controls */}
-                <div className="rounded-2xl border-2 border-red-500/40 bg-red-950/30 p-4 sm:p-5 text-center shadow-lg">
-                  <p className="text-xs sm:text-sm font-black text-red-400 uppercase tracking-wider mb-3">
-                    🔴 {teamRed.name} Answered:
+              {/* Action Buttons for Teams or Individual Players */}
+              {participationMode === "individual" && initialParticipants.length > 0 ? (
+                <div className="pt-2 space-y-2">
+                  <p className="text-xs font-black uppercase tracking-wider text-amber-300">
+                    Individual Player Scoring ({initialParticipants.length} players · Target {targetWinTugs} pts)
                   </p>
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => handleAnswerResult("red", true)}
-                      className="flex-1 rounded-xl bg-gradient-to-r from-red-600 to-red-500 py-3.5 sm:py-4 text-sm sm:text-base font-black text-white shadow-xl shadow-red-500/25 hover:brightness-110 active:scale-95 transition cursor-pointer"
-                    >
-                      ✅ CORRECT (+1 TUG)
-                    </button>
-                    <button
-                      onClick={() => handleAnswerResult("red", false)}
-                      className="rounded-xl border border-red-500/50 bg-red-900/30 px-5 py-3.5 sm:py-4 text-sm sm:text-base font-bold text-red-300 hover:bg-red-900/60 active:scale-95 transition cursor-pointer"
-                    >
-                      ❌ WRONG
-                    </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-64 overflow-y-auto pr-1">
+                    {initialParticipants.map((p, idx) => {
+                      const stat = individualStats[p.id] || { correct: 0, wrong: 0 };
+                      return (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between gap-2 rounded-2xl border border-white/15 bg-white/5 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-extrabold text-white">{p.name}</p>
+                            <p className="text-[11px] font-bold text-amber-300">
+                              {stat.correct} pts · {stat.wrong} wrong
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              onClick={() => handleIndividualAnswerResult(p, idx, true)}
+                              className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-black text-slate-950 hover:bg-emerald-400 active:scale-95 transition cursor-pointer"
+                            >
+                              +1 Correct
+                            </button>
+                            <button
+                              onClick={() => handleIndividualAnswerResult(p, idx, false)}
+                              className="rounded-xl border border-rose-500/40 bg-rose-500/20 px-2.5 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-500/30 active:scale-95 transition cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-
-                {/* Team Blue Result Controls */}
-                <div className="rounded-2xl border-2 border-blue-500/40 bg-blue-950/30 p-4 sm:p-5 text-center shadow-lg">
-                  <p className="text-xs sm:text-sm font-black text-blue-400 uppercase tracking-wider mb-3">
-                    🔵 {teamBlue.name} Answered:
-                  </p>
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => handleAnswerResult("blue", true)}
-                      className="flex-1 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 py-3.5 sm:py-4 text-sm sm:text-base font-black text-white shadow-xl shadow-blue-500/25 hover:brightness-110 active:scale-95 transition cursor-pointer"
+              ) : (
+                <div
+                  className={`grid grid-cols-1 ${
+                    teams.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-3"
+                  } gap-4 pt-2`}
+                >
+                  {teams.map((t) => (
+                    <div
+                      key={t.id}
+                      className="rounded-2xl border-2 bg-slate-950/50 p-4 text-center shadow-lg"
+                      style={{ borderColor: `${t.color}88` }}
                     >
-                      ✅ CORRECT (+1 TUG)
-                    </button>
-                    <button
-                      onClick={() => handleAnswerResult("blue", false)}
-                      className="rounded-xl border border-blue-500/50 bg-blue-900/30 px-5 py-3.5 sm:py-4 text-sm sm:text-base font-bold text-blue-300 hover:bg-blue-900/60 active:scale-95 transition cursor-pointer"
-                    >
-                      ❌ WRONG
-                    </button>
-                  </div>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <p className="text-xs sm:text-sm font-black uppercase tracking-wider truncate text-white">
+                          <span
+                            className="inline-block h-2.5 w-2.5 rounded-full mr-1.5"
+                            style={{ backgroundColor: t.color }}
+                          />
+                          {t.name}
+                        </p>
+                        <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-300">
+                          {t.correctAnswers} pts
+                        </span>
+                      </div>
+                      <div className="flex gap-2.5">
+                        <button
+                          onClick={() => handleAnswerResult(t.id, true)}
+                          className="flex-1 rounded-xl py-3 text-xs sm:text-sm font-black text-white shadow-lg hover:brightness-110 active:scale-95 transition cursor-pointer"
+                          style={{ backgroundColor: t.color }}
+                        >
+                          ✅ CORRECT (+1 TUG)
+                        </button>
+                        <button
+                          onClick={() => handleAnswerResult(t.id, false)}
+                          className="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-xs sm:text-sm font-bold text-slate-200 hover:bg-white/20 active:scale-95 transition cursor-pointer"
+                        >
+                          ❌ WRONG
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              )}
             </div>
           </div>
         )}
@@ -1535,7 +2312,7 @@ export default function TugOfWarGame({
             <div className="rounded-3xl border-2 border-amber-400/40 bg-slate-900/95 p-6 sm:p-8 text-center shadow-2xl backdrop-blur-xl relative overflow-hidden">
               {/* Top ambient glow */}
               <div
-                className={`absolute -top-24 left-1/2 -translate-x-1/2 w-96 h-96 rounded-full blur-3xl opacity-30 pointer-events-none ${winnerTeam.id === "red" ? "bg-red-500" : "bg-blue-500"
+                className={`absolute -top-24 left-1/2 -translate-x-1/2 w-96 h-96 rounded-full blur-3xl opacity-30 pointer-events-none ${winnerTeam.side === "red" ? "bg-red-500" : "bg-blue-500"
                   }`}
               />
 
@@ -1544,7 +2321,7 @@ export default function TugOfWarGame({
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={
-                    winnerTeam.id === "red"
+                    winnerTeam.side === "red"
                       ? "/images/tug_of_war_win_red.png"
                       : "/images/tug_of_war_win_blue.png"
                   }
@@ -1558,7 +2335,7 @@ export default function TugOfWarGame({
               </span>
 
               <h2
-                className={`mt-3 font-heading text-3xl sm:text-5xl font-black drop-shadow-md ${winnerTeam.id === "red" ? "text-red-400" : "text-blue-400"
+                className={`mt-3 font-heading text-3xl sm:text-5xl font-black drop-shadow-md ${winnerTeam.side === "red" ? "text-red-400" : "text-blue-400"
                   }`}
               >
                 {winnerTeam.name} WINS!
@@ -1568,48 +2345,108 @@ export default function TugOfWarGame({
                 They pulled the rope across the victory line with exceptional teamwork and classroom trivia knowledge!
               </p>
 
-              {/* Match Stats Summary */}
-              <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
-                <div
-                  className={`rounded-2xl border p-4 transition ${winnerTeam.id === "red"
-                      ? "border-red-500/60 bg-red-950/40 shadow-lg shadow-red-500/10"
-                      : "border-red-500/30 bg-red-950/20"
-                    }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-black text-base text-red-400">🔴 {teamRed.name}</h4>
-                    {winnerTeam.id === "red" && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400 text-amber-300 text-[10px] font-black uppercase">
-                        👑 Winner
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-300 mt-2">
-                    Correct Answers: <strong className="text-white text-sm">{teamRed.correctAnswers}</strong>
-                  </p>
-                  <p className="text-xs text-slate-400">Wrong Answers: {teamRed.wrongAnswers}</p>
-                </div>
-
-                <div
-                  className={`rounded-2xl border p-4 transition ${winnerTeam.id === "blue"
-                      ? "border-blue-500/60 bg-blue-950/40 shadow-lg shadow-blue-500/10"
-                      : "border-blue-500/30 bg-blue-950/20"
-                    }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-black text-base text-blue-400">🔵 {teamBlue.name}</h4>
-                    {winnerTeam.id === "blue" && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400 text-amber-300 text-[10px] font-black uppercase">
-                        👑 Winner
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-300 mt-2">
-                    Correct Answers: <strong className="text-white text-sm">{teamBlue.correctAnswers}</strong>
-                  </p>
-                  <p className="text-xs text-slate-400">Wrong Answers: {teamBlue.wrongAnswers}</p>
-                </div>
+              {/* Automatic Assessment Grades Sync Banner */}
+              <div className="mt-5 mx-auto max-w-xl rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-xs text-slate-200 flex flex-wrap items-center justify-between gap-2">
+                {gradeSyncStatus === "syncing" && (
+                  <span className="font-semibold text-amber-300">
+                    Recording scores to Assessment Grades...
+                  </span>
+                )}
+                {gradeSyncStatus === "synced" && gradeSyncInfo && (
+                  <>
+                    <span className="font-semibold text-emerald-300 text-left">
+                      ✓ Recorded <strong>{gradeSyncInfo.activityTitle}</strong> ({gradeSyncInfo.recordedCount}{" "}
+                      {gradeSyncInfo.recordedCount === 1 ? "participant" : "participants"} · Max{" "}
+                      {gradeSyncInfo.maxPoints} pts)
+                    </span>
+                    <Link
+                      href={
+                        gradeSyncInfo.classId
+                          ? `/grades?section=${encodeURIComponent(String(gradeSyncInfo.classId))}&view=Assessments`
+                          : "/classes"
+                      }
+                      className="rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 font-bold text-emerald-200 hover:bg-emerald-500/30 transition"
+                    >
+                      View Grades
+                    </Link>
+                  </>
+                )}
+                {gradeSyncStatus === "error" && (
+                  <>
+                    <span className="font-semibold text-rose-300">
+                      Could not sync grades automatically.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={syncFinishedGameToGrades}
+                      className="rounded-lg bg-rose-500/20 border border-rose-400/40 px-3 py-1 font-bold text-rose-200 hover:bg-rose-500/30 transition cursor-pointer"
+                    >
+                      Retry Sync
+                    </button>
+                  </>
+                )}
               </div>
+
+              {/* Match Stats Summary */}
+              {participationMode === "individual" && initialParticipants.length > 0 ? (
+                <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left max-h-60 overflow-y-auto pr-1">
+                  {[...initialParticipants]
+                    .sort(
+                      (a, b) =>
+                        (individualStats[b.id]?.correct || 0) -
+                        (individualStats[a.id]?.correct || 0)
+                    )
+                    .map((p, idx) => {
+                      const stat = individualStats[p.id] || { correct: 0, wrong: 0 };
+                      return (
+                        <div
+                          key={p.id}
+                          className="rounded-2xl border border-white/10 bg-white/5 p-3.5 flex items-center justify-between"
+                        >
+                          <div>
+                            <p className="font-bold text-sm text-white">
+                              #{idx + 1} {p.name}
+                            </p>
+                            <p className="text-[11px] text-slate-400">{stat.wrong} wrong</p>
+                          </div>
+                          <span className="font-black text-base text-amber-300">
+                            {stat.correct} pts
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+              ) : (
+                <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+                  {teams.map((t) => (
+                    <div
+                      key={t.id}
+                      className={`rounded-2xl border p-4 transition ${
+                        winnerTeam.id === t.id
+                          ? "border-amber-400/60 bg-amber-500/10 shadow-lg"
+                          : "border-white/10 bg-white/5"
+                      }`}
+                      style={{ borderLeftWidth: 4, borderLeftColor: t.color }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="font-black text-base text-white">{t.name}</h4>
+                        {winnerTeam.id === t.id && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400 text-amber-300 text-[10px] font-black uppercase">
+                            👑 Winner
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-300 mt-2">
+                        Correct Answers: <strong className="text-white text-sm">{t.correctAnswers}</strong>
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Wrong Answers: {t.wrongAnswers} · {t.rosterMembers.length}{" "}
+                        {t.rosterMembers.length === 1 ? "member" : "members"}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -1641,6 +2478,77 @@ export default function TugOfWarGame({
           </div>
         )}
       </main>
+
+      {/* Mid-Game Move Student Between Teams Modal (before match ends) */}
+      {showLiveTeamsDrawer &&
+        stage !== "results" &&
+        participationMode === "teams" &&
+        initialParticipants.length > 0 && (
+          <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-2xl rounded-3xl border border-white/15 bg-slate-900 p-5 sm:p-6 text-slate-100 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div>
+                  <h3 className="font-heading text-lg font-black text-amber-300">
+                    Manage Active Teams
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Move students between teams before the match ends. Final team scores apply to members in each team at the end of the match.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLiveTeamsDrawer(false)}
+                  className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-slate-300 hover:bg-white/10 cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto pr-1">
+                {teams.map((t) => (
+                  <div
+                    key={t.id}
+                    className="rounded-2xl border border-white/10 bg-white/5 p-3.5 space-y-2"
+                    style={{ borderLeftWidth: 4, borderLeftColor: t.color }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-extrabold text-white">{t.name}</span>
+                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                        {t.correctAnswers} pts · {t.rosterMembers.length}{" "}
+                        {t.rosterMembers.length === 1 ? "member" : "members"}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {t.rosterMembers.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/60 px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="truncate font-semibold text-slate-200">{m.name}</span>
+                          <select
+                            aria-label={`Move ${m.name} to team`}
+                            value={t.id}
+                            onChange={(e) => handleMoveParticipantToTeam(m.id, e.target.value)}
+                            className="rounded border border-white/15 bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-slate-100 outline-none cursor-pointer"
+                          >
+                            {teams.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                      {t.rosterMembers.length === 0 && (
+                        <p className="text-[11px] text-slate-500 italic">No members</p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 }

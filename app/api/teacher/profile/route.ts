@@ -8,7 +8,6 @@ type TeacherProfile = {
   id?: number;
   name: string;
   email: string;
-  employeeId: string;
   department: string;
   designation: string;
   bio: string;
@@ -18,7 +17,6 @@ type TeacherProfile = {
 const emptyProfile: TeacherProfile = {
   name: '',
   email: '',
-  employeeId: '',
   department: '',
   designation: '',
   bio: '',
@@ -34,7 +32,7 @@ export async function GET() {
     const userId = user.id;
 
     const [rows] = await pool.query(`
-      SELECT u.id AS user_id, u.name, u.email, u.employee_id, u.department, u.designation, u.bio, u.avatar_seed
+      SELECT u.id AS user_id, u.name, u.email, u.department, u.designation, u.bio, u.avatar_seed
       FROM users u
       WHERE u.id = ? AND u.user_type IN ('teacher', 'admin')
       LIMIT 1
@@ -52,7 +50,6 @@ export async function GET() {
         id: teacher.user_id,
         name: teacher.name ?? '',
         email: teacher.email ?? '',
-        employeeId: teacher.employee_id ?? '',
         department: teacher.department ?? '',
         designation: teacher.designation ?? '',
         bio: teacher.bio ?? '',
@@ -83,13 +80,12 @@ export async function POST(request: Request) {
 
     await pool.query(
       `UPDATE users 
-       SET name = ?, email = ?, employee_id = ?, department = ?, designation = ?, bio = ?,
+       SET name = ?, email = ?, department = ?, designation = ?, bio = ?,
            avatar_seed = COALESCE(?, avatar_seed)
        WHERE id = ?`,
       [
         name,
         email,
-        String(body.employeeId ?? '').trim(),
         String(body.department ?? '').trim(),
         String(body.designation ?? '').trim(),
         String(body.bio ?? '').trim(),
@@ -102,7 +98,6 @@ export async function POST(request: Request) {
       id: userId,
       name,
       email,
-      employeeId: String(body.employeeId ?? '').trim(),
       department: String(body.department ?? '').trim(),
       designation: String(body.designation ?? '').trim(),
       bio: String(body.bio ?? '').trim(),
