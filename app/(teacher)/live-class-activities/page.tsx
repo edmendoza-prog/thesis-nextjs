@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import PaloseboRaceGame from "./PaloseboRaceGame";
 import TugOfWarGame from "./TugOfWarGame";
+import { extractLessonText } from "@/lib/documentParser";
 import {
   DEFAULT_TEAM_PRESETS,
   MIN_TEAMS,
@@ -653,6 +654,7 @@ export default function LiveClassActivitiesPage() {
   const [answerInput, setAnswerInput] = useState("");
   const [aiTopicInput, setAiTopicInput] = useState("");
   const [aiCountInput, setAiCountInput] = useState<number>(5);
+  const [aiUploadedFile, setAiUploadedFile] = useState<File | null>(null);
   const [aiUploadedFileName, setAiUploadedFileName] = useState<string | null>(null);
   const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
   const [modalErrorMessage, setModalErrorMessage] = useState<string | null>(null);
@@ -852,16 +854,16 @@ export default function LiveClassActivitiesPage() {
           setActiveSet((prev) =>
             prev && prev.id === activeSet.id
               ? {
-                  ...prev,
-                  pendingGameId: Number(data.roster.gameId),
-                  classId: Number(data.roster.classId || prev.classId || 0) || undefined,
-                  sectionLabel: matchedSec?.label || prev.sectionLabel,
-                  participants: data.roster.participants,
-                  participationMode: hydratedMode,
-                  teamAssignments: hydratedTeams,
-                  gameStatus: data.roster.status ?? "draft",
-                  isGameLocked: locked,
-                }
+                ...prev,
+                pendingGameId: Number(data.roster.gameId),
+                classId: Number(data.roster.classId || prev.classId || 0) || undefined,
+                sectionLabel: matchedSec?.label || prev.sectionLabel,
+                participants: data.roster.participants,
+                participationMode: hydratedMode,
+                teamAssignments: hydratedTeams,
+                gameStatus: data.roster.status ?? "draft",
+                isGameLocked: locked,
+              }
               : prev
           );
         }
@@ -1009,12 +1011,12 @@ export default function LiveClassActivitiesPage() {
     setActiveSet((prev) =>
       prev
         ? {
-            ...prev,
-            participationMode: nextMode,
-            teamAssignments: nextTeams,
-            teamCount: nextTeams.length,
-            teams: nextTeams.map((t) => ({ id: t.id, name: t.name, color: t.color })),
-          }
+          ...prev,
+          participationMode: nextMode,
+          teamAssignments: nextTeams,
+          teamCount: nextTeams.length,
+          teams: nextTeams.map((t) => ({ id: t.id, name: t.name, color: t.color })),
+        }
         : null
     );
   };
@@ -1349,6 +1351,10 @@ export default function LiveClassActivitiesPage() {
     setTeamAssignments(defaultTeams);
     setIsTeamsDirty(false);
     setTeamSetupError(null);
+    setAiTopicInput("");
+    setAiUploadedFile(null);
+    setAiUploadedFileName(null);
+    setModalErrorMessage(null);
     setIsQuestionBankOpen(true); // Open question bank for quick entry
     setCurrentView("editor");
   };
@@ -1371,6 +1377,10 @@ export default function LiveClassActivitiesPage() {
     setTeamAssignments(initialTeams);
     setIsTeamsDirty(false);
     setTeamSetupError(null);
+    setAiTopicInput("");
+    setAiUploadedFile(null);
+    setAiUploadedFileName(null);
+    setModalErrorMessage(null);
     setIsQuestionBankOpen(set.questions.length === 0);
     setCurrentView("editor");
   };
@@ -1404,9 +1414,8 @@ export default function LiveClassActivitiesPage() {
   const handleLaunchLiveGameFromEditor = async () => {
     if (!activeSet) return;
     if (!teamValidation.canStartGame) {
-      const msg = `Assign all ${teamValidation.unassignedIds.length} unassigned ${
-        teamValidation.unassignedIds.length === 1 ? "student" : "students"
-      } to a team before starting the game.`;
+      const msg = `Assign all ${teamValidation.unassignedIds.length} unassigned ${teamValidation.unassignedIds.length === 1 ? "student" : "students"
+        } to a team before starting the game.`;
       setTeamSetupError(msg);
       triggerToast(msg);
       return;
@@ -1559,62 +1568,130 @@ export default function LiveClassActivitiesPage() {
     }
   };
 
-  // Handler: AI generate questions based on Topic or file
-  const handleAiGenerateQuestions = () => {
-    if (!activeSet) return;
-    const topic = aiTopicInput.trim() || (aiUploadedFileName ? aiUploadedFileName.replace(/\.[^/.]+$/, "") : activeSet.title);
-    if (!topic) {
+  // Handler: AI generate questions based on Topic and/or uploaded file
+  const handleAiGenerateQuestions = async () => {
+    if (!activeSet || isGeneratingQuestions) return;
+
+    const customTopic = aiTopicInput.trim();
+    if (!customTopic && !aiUploadedFile) {
       setModalErrorMessage("Please enter a topic or upload a file first.");
       triggerToast("Please enter a topic or upload a file first.");
       return;
     }
+
     setModalErrorMessage(null);
     setIsGeneratingQuestions(true);
 
-    setTimeout(() => {
-      const count = Math.min(20, Math.max(1, aiCountInput || 5));
-      const starterBank = [
-        { q: `What is the fundamental concept or definition of ${topic}?`, a: "Core foundational principle" },
-        { q: `Which key milestone or event is closely associated with ${topic}?`, a: "Historic milestone and observation" },
-        { q: `Who is a notable figure or pioneer known for contributions to ${topic}?`, a: "Key historical innovator" },
-        { q: `In what practical everyday situation is ${topic} observed?`, a: "Practical modern application" },
-        { q: `What primary factor causes or directly influences ${topic}?`, a: "Essential driving force" },
-        { q: `Which instrument, unit, or method is used to measure or analyze ${topic}?`, a: "Standard measurement system" },
-        { q: `What is a common misconception commonly believed about ${topic}?`, a: "Debunked myth" },
-        { q: `What future advancement or innovation is anticipated in ${topic}?`, a: "Next-generation development" },
-        { q: `What is the origin or etymological root of ${topic}?`, a: "Classical linguistic origin" },
-        { q: `How does ${topic} positively impact students and the community?`, a: "Societal and cultural benefit" },
-      ];
+    try {
+      const count = Math.min(20, Math.max(1, Number(aiCountInput) || 5));
+      let extractedText = "";
+      let imageDataUrl: string | undefined;
 
-      const generated: TriviaQuestion[] = Array.from({ length: count }).map((_, i) => {
-        const item = starterBank[i % starterBank.length];
-        return {
-          id: `ai-${Date.now()}-${i}-${Math.random().toString(36).substring(2, 6)}`,
-          question: item.q,
-          answer: item.a,
-        };
+      if (aiUploadedFile) {
+        const lowerName = aiUploadedFile.name.toLowerCase();
+        const isImageFile =
+          aiUploadedFile.type.startsWith("image/") ||
+          /\.(png|jpe?g|gif|webp|bmp)$/i.test(lowerName);
+
+        if (isImageFile) {
+          if (aiUploadedFile.size > 10 * 1024 * 1024) {
+            throw new Error("Image file must be 10 MB or smaller.");
+          }
+          imageDataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("Failed to read the uploaded image."));
+            reader.readAsDataURL(aiUploadedFile);
+          });
+        } else {
+          const rawExtracted = await extractLessonText(aiUploadedFile);
+          const cleaned = rawExtracted.trim();
+          const isOnlyFilenamePlaceholder = /^Lesson Document Topic:/i.test(cleaned);
+          if (cleaned.length >= 20 && !isOnlyFilenamePlaceholder) {
+            extractedText = cleaned;
+          } else if (!customTopic) {
+            throw new Error(
+              `Could not extract readable text from "${aiUploadedFile.name}". It may be scanned or image-only. Please enter a topic or upload a text-based PDF, Word, PowerPoint, or image.`
+            );
+          }
+        }
+      }
+
+      const response = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "generate-game-questions",
+          lessonText: extractedText || undefined,
+          topic: customTopic || undefined,
+          imageDataUrl,
+          questionCount: count,
+        }),
       });
 
-      setActiveSet((prev) => prev ? { ...prev, questions: [...prev.questions, ...generated] } : null);
+      const rawText = await response.text();
+      let data: { questions?: Array<{ question?: unknown; answer?: unknown }>; error?: string; details?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(
+          !response.ok
+            ? `Server error (${response.status}): Question generation timed out or failed.`
+            : "Received an invalid response from the AI service."
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(data.error || data.details || "Failed to generate questions.");
+      }
+
+      const generated: TriviaQuestion[] = (Array.isArray(data.questions) ? data.questions : [])
+        .map((item, i) => ({
+          id: `ai-${Date.now()}-${i}-${Math.random().toString(36).substring(2, 6)}`,
+          question: String(item?.question || "").trim(),
+          answer: String(item?.answer || "").trim(),
+        }))
+        .filter((q) => q.question.length > 0 && q.answer.length > 0)
+        .slice(0, count);
+
+      if (generated.length === 0) {
+        throw new Error("No questions could be generated from that input. Please try a different topic or file.");
+      }
+
+      setActiveSet((prev) =>
+        prev
+          ? {
+              ...prev,
+              creationMethod: prev.questions.length === 0 ? "ai" : prev.creationMethod,
+              questions: [...prev.questions, ...generated],
+            }
+          : null
+      );
+      triggerToast(`Generated ${generated.length} trivia ${generated.length === 1 ? "question" : "questions"}!`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to generate questions.";
+      setModalErrorMessage(msg);
+      triggerToast(msg);
+    } finally {
       setIsGeneratingQuestions(false);
-      triggerToast(`Generated ${count} trivia questions!`);
-    }, 600);
+    }
   };
 
   const handleAiFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setAiUploadedFile(file);
       setAiUploadedFileName(file.name);
-      if (!aiTopicInput.trim()) {
-        const cleanName = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
-        setAiTopicInput(cleanName);
-      }
+      setModalErrorMessage(null);
       triggerToast(`Attached ${file.name}`);
     }
+    e.target.value = "";
   };
 
   const handleRemoveAiFile = () => {
+    setAiUploadedFile(null);
     setAiUploadedFileName(null);
+    setModalErrorMessage(null);
     if (aiFileInputRef.current) aiFileInputRef.current.value = "";
   };
 
@@ -1721,9 +1798,8 @@ export default function LiveClassActivitiesPage() {
       hydratedParticipants.map((p) => p.id)
     );
     if (!launchValidation.canStartGame) {
-      const msg = `Cannot start game: ${launchValidation.unassignedIds.length} ${
-        launchValidation.unassignedIds.length === 1 ? "student is" : "students are"
-      } unassigned in Teams mode. Assign all students first.`;
+      const msg = `Cannot start game: ${launchValidation.unassignedIds.length} ${launchValidation.unassignedIds.length === 1 ? "student is" : "students are"
+        } unassigned in Teams mode. Assign all students first.`;
       triggerToast(msg);
       handleEditSet({
         ...targetSet,
@@ -2277,163 +2353,163 @@ export default function LiveClassActivitiesPage() {
             <div className="flex-1 w-full min-w-0 space-y-6">
               {/* Questions card */}
               <div className="w-full bg-white border border-[#E4E7F3] rounded-[12px] p-6 shadow-xs">
-              {/* Header with search field, "Show answers" toggle, and primary "Add questions" */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E4E7F3]">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-bold text-[#1B2559]">Questions</h2>
-                  <span className="text-xs font-semibold text-[#5E678F] bg-[#EEF0FA] px-2 py-0.5 rounded-[8px]">
-                    {activeSet.questions.length}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Search field */}
-                  <div className="relative">
-                    <span className="absolute inset-y-0 left-2.5 flex items-center pointer-events-none text-[#5E678F]">
-                      <SvgIcon name="search" className="w-3.5 h-3.5" />
+                {/* Header with search field, "Show answers" toggle, and primary "Add questions" */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E4E7F3]">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-lg font-bold text-[#1B2559]">Questions</h2>
+                    <span className="text-xs font-semibold text-[#5E678F] bg-[#EEF0FA] px-2 py-0.5 rounded-[8px]">
+                      {activeSet.questions.length}
                     </span>
-                    <input
-                      type="text"
-                      placeholder="Search questions..."
-                      value={tableQuestionSearch}
-                      onChange={(e) => setTableQuestionSearch(e.target.value)}
-                      className="w-40 sm:w-48 pl-8 pr-3 py-1.5 text-xs rounded-[8px] border border-[#E4E7F3] bg-white text-[#1B2559] placeholder:text-[#5E678F] focus:border-[#3D4DF2] focus:ring-2 focus:ring-[#3D4DF2]/20 outline-none transition"
-                    />
                   </div>
 
-                  {/* Show answers Toggle Button */}
-                  <button
-                    type="button"
-                    onClick={() => setShowAllAnswers(!showAllAnswers)}
-                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#E4E7F3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1B2559] hover:bg-[#EEF0FA] transition-colors cursor-pointer focus:ring-2 focus:ring-[#3D4DF2]/30 focus:outline-hidden"
-                  >
-                    <SvgIcon name={showAllAnswers ? "eye-off" : "eye"} className="w-3.5 h-3.5 text-[#5E678F]" />
-                    <span>{showAllAnswers ? "Hide answers" : "Show answers"}</span>
-                  </button>
-
-                  {/* Outlined Add student Button (between Show answers and Add questions) */}
-                  <button
-                    type="button"
-                    disabled={isGameLocked}
-                    onClick={(e) => handleOpenAddStudentsModal(e)}
-                    title={isGameLocked ? "Game is live — participants are locked" : "Add or edit students for this game"}
-                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#E4E7F3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1B2559] hover:bg-[#EEF0FA] disabled:opacity-55 disabled:cursor-not-allowed transition-colors cursor-pointer focus:ring-2 focus:ring-[#3D4DF2]/30 focus:outline-hidden"
-                  >
-                    <SvgIcon name="user-plus" className="w-3.5 h-3.5 text-[#5E678F]" />
-                    <span>Add student</span>
-                    {activeSet.participants && activeSet.participants.length > 0 && (
-                      <span className="ml-0.5 inline-flex items-center justify-center rounded-full bg-[#E6EAFF] px-1.5 py-0.2 text-[10px] font-bold text-[#3D4DF2]">
-                        {activeSet.participants.length}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Search field */}
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-2.5 flex items-center pointer-events-none text-[#5E678F]">
+                        <SvgIcon name="search" className="w-3.5 h-3.5" />
                       </span>
-                    )}
-                  </button>
+                      <input
+                        type="text"
+                        placeholder="Search questions..."
+                        value={tableQuestionSearch}
+                        onChange={(e) => setTableQuestionSearch(e.target.value)}
+                        className="w-40 sm:w-48 pl-8 pr-3 py-1.5 text-xs rounded-[8px] border border-[#E4E7F3] bg-white text-[#1B2559] placeholder:text-[#5E678F] focus:border-[#3D4DF2] focus:ring-2 focus:ring-[#3D4DF2]/20 outline-none transition"
+                      />
+                    </div>
 
-                  {/* Primary Add questions Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => handleOpenAddQuestions(e)}
-                    className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer shadow-xs focus:ring-2 focus:ring-[#3D4DF2]/40 focus:outline-hidden"
-                  >
-                    <SvgIcon name="plus" className="w-3.5 h-3.5 text-white" />
-                    <span>Add questions</span>
-                  </button>
-                </div>
-              </div>
+                    {/* Show answers Toggle Button */}
+                    <button
+                      type="button"
+                      onClick={() => setShowAllAnswers(!showAllAnswers)}
+                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#E4E7F3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1B2559] hover:bg-[#EEF0FA] transition-colors cursor-pointer focus:ring-2 focus:ring-[#3D4DF2]/30 focus:outline-hidden"
+                    >
+                      <SvgIcon name={showAllAnswers ? "eye-off" : "eye"} className="w-3.5 h-3.5 text-[#5E678F]" />
+                      <span>{showAllAnswers ? "Hide answers" : "Show answers"}</span>
+                    </button>
 
-              {/* Body: Table or Empty state */}
-              {activeSet.questions.length === 0 ? (
-                /* Empty state with blue "+" icon tile, "No questions yet", short explanation, and "Add questions" button */
-                <div className="py-14 text-center">
-                  <div className="w-12 h-12 rounded-[12px] bg-[#E6EAFF] text-[#3D4DF2] flex items-center justify-center mx-auto mb-3">
-                    <SvgIcon name="plus" className="w-6 h-6 text-[#3D4DF2]" />
-                  </div>
-                  <h3 className="text-base font-bold text-[#1B2559]">No questions yet</h3>
-                  <p className="text-xs text-[#5E678F] mt-1 max-w-sm mx-auto">
-                    Write your own questions, or let AI draft them for you to get your trivia set ready.
-                  </p>
-                  <div className="mt-5">
+                    {/* Outlined Add student Button (between Show answers and Add questions) */}
+                    <button
+                      type="button"
+                      disabled={isGameLocked}
+                      onClick={(e) => handleOpenAddStudentsModal(e)}
+                      title={isGameLocked ? "Game is live — participants are locked" : "Add or edit students for this game"}
+                      className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#E4E7F3] bg-white px-3 py-1.5 text-xs font-semibold text-[#1B2559] hover:bg-[#EEF0FA] disabled:opacity-55 disabled:cursor-not-allowed transition-colors cursor-pointer focus:ring-2 focus:ring-[#3D4DF2]/30 focus:outline-hidden"
+                    >
+                      <SvgIcon name="user-plus" className="w-3.5 h-3.5 text-[#5E678F]" />
+                      <span>Add student</span>
+                      {activeSet.participants && activeSet.participants.length > 0 && (
+                        <span className="ml-0.5 inline-flex items-center justify-center rounded-full bg-[#E6EAFF] px-1.5 py-0.2 text-[10px] font-bold text-[#3D4DF2]">
+                          {activeSet.participants.length}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Primary Add questions Button */}
                     <button
                       type="button"
                       onClick={(e) => handleOpenAddQuestions(e)}
-                      className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] px-4 py-2 text-xs font-semibold text-white transition-colors cursor-pointer shadow-xs focus:ring-2 focus:ring-[#3D4DF2]/40 focus:outline-hidden"
+                      className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer shadow-xs focus:ring-2 focus:ring-[#3D4DF2]/40 focus:outline-hidden"
                     >
                       <SvgIcon name="plus" className="w-3.5 h-3.5 text-white" />
                       <span>Add questions</span>
                     </button>
                   </div>
                 </div>
-              ) : (
-                <div className="mt-4 overflow-x-auto rounded-[8px] border border-[#E4E7F3]">
-                  <table className="w-full text-left text-sm border-collapse">
-                    <thead>
-                      <tr className="bg-[#EEF0FA] border-b border-[#E4E7F3] text-[11px] font-semibold text-[#5E678F] uppercase tracking-wider">
-                        <th scope="col" className="py-3 px-3 text-center w-12">#</th>
-                        <th scope="col" className="py-3 px-4">Question</th>
-                        <th scope="col" className="py-3 px-4 w-44 sm:w-56">Correct answer</th>
-                        <th scope="col" className="py-3 px-4 text-right w-24">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E4E7F3]">
-                      {displayedQuestions.map((q, idx) => (
-                        <tr key={q.id} className="hover:bg-[#EEF0FA]/40 transition-colors">
-                          <td className="py-3.5 px-3 text-center text-xs font-semibold text-[#5E678F]">
-                            {idx + 1}
-                          </td>
-                          <td className="py-3.5 px-4 font-medium text-[#1B2559] break-words">
-                            {q.question}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            {showAllAnswers ? (
-                              <span className="inline-block px-2.5 py-0.5 rounded-[8px] text-xs font-semibold bg-[#D9F5E8] text-[#0F8A5F]">
-                                {q.answer}
-                              </span>
-                            ) : (
-                              <span className="font-mono text-xs text-[#5E678F] tracking-widest select-none">
-                                ••••••
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={(e) => handleOpenEditQuestion(q, e)}
-                                className="p-1.5 rounded-[8px] text-[#5E678F] hover:text-[#3D4DF2] hover:bg-[#EEF0FA] transition-colors cursor-pointer"
-                                title="Edit question"
-                                aria-label={`Edit question ${idx + 1}`}
-                              >
-                                <SvgIcon name="edit" className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteQuestion(q.id)}
-                                className="p-1.5 rounded-[8px] text-[#5E678F] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                                title="Delete question"
-                                aria-label={`Delete question ${idx + 1}`}
-                              >
-                                <SvgIcon name="trash" className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
 
-                  {displayedQuestions.length === 0 && (
-                    <div className="py-8 text-center text-xs text-[#5E678F]">
-                      No questions match &ldquo;{tableQuestionSearch}&rdquo;.
+                {/* Body: Table or Empty state */}
+                {activeSet.questions.length === 0 ? (
+                  /* Empty state with blue "+" icon tile, "No questions yet", short explanation, and "Add questions" button */
+                  <div className="py-14 text-center">
+                    <div className="w-12 h-12 rounded-[12px] bg-[#E6EAFF] text-[#3D4DF2] flex items-center justify-center mx-auto mb-3">
+                      <SvgIcon name="plus" className="w-6 h-6 text-[#3D4DF2]" />
+                    </div>
+                    <h3 className="text-base font-bold text-[#1B2559]">No questions yet</h3>
+                    <p className="text-xs text-[#5E678F] mt-1 max-w-sm mx-auto">
+                      Write your own questions, or let AI draft them for you to get your trivia set ready.
+                    </p>
+                    <div className="mt-5">
                       <button
                         type="button"
-                        onClick={() => setTableQuestionSearch("")}
-                        className="ml-2 text-[#3D4DF2] font-semibold hover:underline cursor-pointer"
+                        onClick={(e) => handleOpenAddQuestions(e)}
+                        className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] px-4 py-2 text-xs font-semibold text-white transition-colors cursor-pointer shadow-xs focus:ring-2 focus:ring-[#3D4DF2]/40 focus:outline-hidden"
                       >
-                        Clear search
+                        <SvgIcon name="plus" className="w-3.5 h-3.5 text-white" />
+                        <span>Add questions</span>
                       </button>
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                ) : (
+                  <div className="mt-4 overflow-x-auto rounded-[8px] border border-[#E4E7F3]">
+                    <table className="w-full text-left text-sm border-collapse">
+                      <thead>
+                        <tr className="bg-[#EEF0FA] border-b border-[#E4E7F3] text-[11px] font-semibold text-[#5E678F] uppercase tracking-wider">
+                          <th scope="col" className="py-3 px-3 text-center w-12">#</th>
+                          <th scope="col" className="py-3 px-4">Question</th>
+                          <th scope="col" className="py-3 px-4 w-44 sm:w-56">Correct answer</th>
+                          <th scope="col" className="py-3 px-4 text-right w-24">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E4E7F3]">
+                        {displayedQuestions.map((q, idx) => (
+                          <tr key={q.id} className="hover:bg-[#EEF0FA]/40 transition-colors">
+                            <td className="py-3.5 px-3 text-center text-xs font-semibold text-[#5E678F]">
+                              {idx + 1}
+                            </td>
+                            <td className="py-3.5 px-4 font-medium text-[#1B2559] break-words">
+                              {q.question}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              {showAllAnswers ? (
+                                <span className="inline-block px-2.5 py-0.5 rounded-[8px] text-xs font-semibold bg-[#D9F5E8] text-[#0F8A5F]">
+                                  {q.answer}
+                                </span>
+                              ) : (
+                                <span className="font-mono text-xs text-[#5E678F] tracking-widest select-none">
+                                  ••••••
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleOpenEditQuestion(q, e)}
+                                  className="p-1.5 rounded-[8px] text-[#5E678F] hover:text-[#3D4DF2] hover:bg-[#EEF0FA] transition-colors cursor-pointer"
+                                  title="Edit question"
+                                  aria-label={`Edit question ${idx + 1}`}
+                                >
+                                  <SvgIcon name="edit" className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteQuestion(q.id)}
+                                  className="p-1.5 rounded-[8px] text-[#5E678F] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                  title="Delete question"
+                                  aria-label={`Delete question ${idx + 1}`}
+                                >
+                                  <SvgIcon name="trash" className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    {displayedQuestions.length === 0 && (
+                      <div className="py-8 text-center text-xs text-[#5E678F]">
+                        No questions match &ldquo;{tableQuestionSearch}&rdquo;.
+                        <button
+                          type="button"
+                          onClick={() => setTableQuestionSearch("")}
+                          className="ml-2 text-[#3D4DF2] font-semibold hover:underline cursor-pointer"
+                        >
+                          Clear search
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* ================================================================= */}
@@ -2491,11 +2567,10 @@ export default function LiveClassActivitiesPage() {
                             disabled={isGameLocked}
                             onClick={() => handleModeSwitch("individual")}
                             aria-pressed={participationMode === "individual"}
-                            className={`rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed ${
-                              participationMode === "individual"
-                                ? "bg-white text-[#1B2559] shadow-xs"
-                                : "text-[#5E678F] hover:text-[#1B2559]"
-                            }`}
+                            className={`rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed ${participationMode === "individual"
+                              ? "bg-white text-[#1B2559] shadow-xs"
+                              : "text-[#5E678F] hover:text-[#1B2559]"
+                              }`}
                           >
                             Individual
                           </button>
@@ -2504,11 +2579,10 @@ export default function LiveClassActivitiesPage() {
                             disabled={isGameLocked}
                             onClick={() => handleModeSwitch("teams")}
                             aria-pressed={participationMode === "teams"}
-                            className={`rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed ${
-                              participationMode === "teams"
-                                ? "bg-white text-[#3D4DF2] shadow-xs"
-                                : "text-[#5E678F] hover:text-[#1B2559]"
-                            }`}
+                            className={`rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed ${participationMode === "teams"
+                              ? "bg-white text-[#3D4DF2] shadow-xs"
+                              : "text-[#5E678F] hover:text-[#1B2559]"
+                              }`}
                           >
                             Teams
                           </button>
@@ -2699,22 +2773,20 @@ export default function LiveClassActivitiesPage() {
                             }
                             setDraggedStudentId(null);
                           }}
-                          className={`rounded-[10px] border-2 border-dashed p-3.5 transition-colors ${
-                            dragOverZone === "unassigned"
-                              ? "border-[#3D4DF2] bg-[#E6EAFF]/40"
-                              : "border-[#E4E7F3] bg-slate-50/70"
-                          }`}
+                          className={`rounded-[10px] border-2 border-dashed p-3.5 transition-colors ${dragOverZone === "unassigned"
+                            ? "border-[#3D4DF2] bg-[#E6EAFF]/40"
+                            : "border-[#E4E7F3] bg-slate-50/70"
+                            }`}
                         >
                           <div className="flex items-center justify-between gap-2 mb-2">
                             <span className="text-xs font-bold text-[#1B2559]">
                               Unassigned
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                unassignedStudents.length > 0
-                                  ? "bg-rose-100 text-rose-700"
-                                  : "bg-[#D9F5E8] text-[#0F8A5F]"
-                              }`}
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${unassignedStudents.length > 0
+                                ? "bg-rose-100 text-rose-700"
+                                : "bg-[#D9F5E8] text-[#0F8A5F]"
+                                }`}
                             >
                               {unassignedStudents.length}{" "}
                               {unassignedStudents.length === 1 ? "student" : "students"}
@@ -2822,11 +2894,10 @@ export default function LiveClassActivitiesPage() {
                                   setDraggedStudentId(null);
                                 }}
                                 style={{ borderTopColor: team.color, borderTopWidth: 4 }}
-                                className={`flex flex-col justify-between rounded-[10px] border bg-white p-4 transition-all ${
-                                  isDropTarget
-                                    ? "border-[#3D4DF2] ring-2 ring-[#3D4DF2]/20 bg-[#EEF0FA]/30"
-                                    : "border-[#E4E7F3]"
-                                }`}
+                                className={`flex flex-col justify-between rounded-[10px] border bg-white p-4 transition-all ${isDropTarget
+                                  ? "border-[#3D4DF2] ring-2 ring-[#3D4DF2]/20 bg-[#EEF0FA]/30"
+                                  : "border-[#E4E7F3]"
+                                  }`}
                               >
                                 {/* Team Header: Color + Editable Name + Member Count + Remove Team */}
                                 <div>
@@ -2884,11 +2955,10 @@ export default function LiveClassActivitiesPage() {
                                           onClick={() => handleRecolorTeamCard(team.id, swatch)}
                                           aria-label={`Set ${team.name} color to ${swatch}`}
                                           style={{ backgroundColor: swatch }}
-                                          className={`h-3.5 w-3.5 rounded-full transition-transform cursor-pointer ${
-                                            team.color.toLowerCase() === swatch.toLowerCase()
-                                              ? "ring-2 ring-offset-1 ring-[#1B2559] scale-110"
-                                              : "opacity-75 hover:opacity-100"
-                                          }`}
+                                          className={`h-3.5 w-3.5 rounded-full transition-transform cursor-pointer ${team.color.toLowerCase() === swatch.toLowerCase()
+                                            ? "ring-2 ring-offset-1 ring-[#1B2559] scale-110"
+                                            : "opacity-75 hover:opacity-100"
+                                            }`}
                                         />
                                       ))}
                                     </div>
@@ -3618,7 +3688,7 @@ export default function LiveClassActivitiesPage() {
                           />
                           <button
                             type="button"
-                            disabled={isGeneratingQuestions || (!aiTopicInput.trim() && !aiUploadedFileName)}
+                            disabled={isGeneratingQuestions || (!aiTopicInput.trim() && !aiUploadedFile)}
                             onClick={handleAiGenerateQuestions}
                             className="flex-1 h-10 rounded-[8px] bg-[#3D4DF2] hover:bg-[#323FD1] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed focus:ring-2 focus:ring-[#3D4DF2]/40 focus:outline-hidden"
                           >
@@ -3686,7 +3756,7 @@ export default function LiveClassActivitiesPage() {
                 <div className="shrink-0 px-6 py-3.5 bg-white border-t border-[#E4E7F3] flex items-center justify-between">
                   <div className="min-w-0 pr-3">
                     {modalErrorMessage && (
-                      <p className="text-xs font-semibold text-rose-600 truncate">
+                      <p className="text-xs font-semibold text-rose-600 leading-snug">
                         {modalErrorMessage}
                       </p>
                     )}

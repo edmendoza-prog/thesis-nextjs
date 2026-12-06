@@ -27,6 +27,8 @@ type QuestionTranslationPayload = {
 type GenerateRequest = {
   action: 'translate' | 'translate-question' | 'generate-questions' | 'generate-game-questions';
   lessonText?: string;
+  topic?: string;
+  imageDataUrl?: string;
   question?: QuestionTranslationPayload;
   targetLanguage?: string;
   criteria?: CriteriaRow[];
@@ -57,7 +59,7 @@ export async function POST(request: NextRequest) {
   try {
     const apiKey = getConfiguredApiKey();
     const body: GenerateRequest = await request.json();
-    const { action, lessonText, question, targetLanguage, criteria, assessmentCategory, questionCount } = body;
+    const { action, lessonText, topic, imageDataUrl, question, targetLanguage, criteria, assessmentCategory, questionCount } = body;
 
     if (action === 'translate') {
       if (!lessonText || !lessonText.trim()) {
@@ -84,10 +86,21 @@ export async function POST(request: NextRequest) {
 
       return await handleQuestionGeneration(apiKey, lessonText, criteria, assessmentCategory ?? 'quiz');
     } else if (action === 'generate-game-questions') {
-      if (!lessonText || !lessonText.trim()) {
-        return NextResponse.json({ error: 'Document or lesson text is required' }, { status: 400 });
+      const hasLessonText = Boolean(lessonText && lessonText.trim());
+      const hasTopic = Boolean(topic && topic.trim());
+      const hasImage = Boolean(imageDataUrl && imageDataUrl.trim().startsWith('data:image/'));
+      if (!hasLessonText && !hasTopic && !hasImage) {
+        return NextResponse.json(
+          { error: 'Please provide a topic, document text, or image to generate questions.' },
+          { status: 400 }
+        );
       }
-      return await handleGameQuestionGeneration(apiKey, lessonText, questionCount || 8);
+      return await handleGameQuestionGeneration(apiKey, {
+        lessonText: lessonText?.trim() || '',
+        topic: topic?.trim() || '',
+        imageDataUrl: hasImage ? imageDataUrl?.trim() : undefined,
+        questionCount: questionCount || 8,
+      });
     } else {
       return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
     }
@@ -786,24 +799,44 @@ async function handleQuestionGeneration(
 
 async function handleGameQuestionGeneration(
   apiKey: string | null,
-  lessonText: string,
-  questionCount: number = 8
+  options: {
+    lessonText?: string;
+    topic?: string;
+    imageDataUrl?: string;
+    questionCount?: number;
+  }
 ) {
+  const count = Math.max(1, Math.min(30, Number(options.questionCount || 8)));
+  const lessonText = (options.lessonText || '').trim();
+  const topic = (options.topic || '').trim();
+  const imageDataUrl = options.imageDataUrl;
+
   if (apiKey) {
     try {
-      const prompt = `You are an expert elementary and high school teacher and interactive quiz game master.
-Given the following lesson or document content, extract and generate ${questionCount} engaging, classroom-appropriate trivia/quiz questions and clear, concise answers for a fast-paced classroom game (e.g., Palosebo Greasy Pole Race or Tug-of-War).
+      const sourceSections: string[] = [];
+      if (topic) {
+        sourceSections.push(`TOPIC / FOCUS:\n${topic}`);
+      }
+      if (lessonText) {
+        sourceSections.push(`LESSON / DOCUMENT CONTENT:\n${lessonText.slice(0, 12000)}`);
+      }
+      if (imageDataUrl) {
+        sourceSections.push('An educational image/worksheet is attached. Read all visible text, concepts, and diagrams from the image.');
+      }
 
-LESSON / DOCUMENT CONTENT:
-${lessonText.slice(0, 8000)}
+      const prompt = `You are an expert elementary and high school teacher and interactive quiz game master.
+Generate ${count} engaging, classroom-appropriate trivia/quiz questions and clear, concise answers for a fast-paced classroom game (e.g., Palosebo Greasy Pole Race or Tug-of-War).
+
+${sourceSections.join('\n\n')}
 
 REQUIREMENTS:
-1. Each item must have:
-   - "question": A clear, direct, and interesting question based on the provided material.
+1. Return EXACTLY ${count} questions if possible. Each item must have:
+   - "question": A clear, direct, and interesting question grounded in the provided document/image (or about the given topic if no document/image was provided).
    - "answer": A concise, accurate, unambiguous answer (1 to 5 words).
-2. The questions should test understanding of key concepts, definitions, names, historical events, facts, or numbers mentioned in the text.
-3. Ignore slide numbers, section headers, and learning-objective labels (e.g., "WHAT YOU CAN LEARN").
-4. Keep the tone engaging and appropriate for students.
+2. Test understanding of key concepts, definitions, vocabulary, examples, names, events, facts, or numbers.
+3. Ignore document cover pages, copyright/publication credits, development team lists, slide numbers, section headers, and generic learning-objective labels (e.g., "WHAT YOU CAN LEARN", "Alamin", "Paunang Salita").
+4. Match the language of the lesson content or topic (for example, write questions and answers in Filipino/Tagalog if the lesson or topic is in Filipino, or in English if in English).
+5. Keep the tone engaging and appropriate for students.
 
 CRITICAL: Return ONLY a valid JSON object with the exact schema:
 {
@@ -815,12 +848,22 @@ CRITICAL: Return ONLY a valid JSON object with the exact schema:
   ]
 }`;
 
+      const userMessage = imageDataUrl
+        ? {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+            ],
+          }
+        : { role: 'user', content: prompt };
+
       const data = await fetchChatCompletion(
         apiKey,
         getModelCandidates(),
-        [{ role: 'user', content: prompt }],
+        [userMessage],
         'You are an expert teacher creating fun classroom quiz games. Always return valid JSON only.',
-        30000,
+        45000,
         true
       );
 
@@ -828,21 +871,40 @@ CRITICAL: Return ONLY a valid JSON object with the exact schema:
       const parsed = extractJsonPayload(content);
 
       if (parsed) {
-        const questions: Array<{ question: string; answer: string }> = Array.isArray(parsed)
+        const rawQuestions: Array<{ question?: unknown; answer?: unknown }> = Array.isArray(parsed)
           ? parsed
           : (parsed.questions || []);
+        const questions = rawQuestions
+          .map((item) => ({
+            question: String(item?.question || '').trim(),
+            answer: String(item?.answer || '').trim(),
+          }))
+          .filter((item) => item.question.length > 0 && item.answer.length > 0)
+          .slice(0, count);
+
         if (questions.length > 0) {
-          return NextResponse.json({ questions });
+          return NextResponse.json({ questions, source: 'ai' });
         }
       }
     } catch (err) {
       console.warn('Game question generation fallback:', err);
+      if (imageDataUrl && !lessonText && !topic) {
+        return NextResponse.json(
+          { error: err instanceof Error ? err.message : 'Failed to analyze uploaded image.' },
+          { status: 500 }
+        );
+      }
     }
+  } else if (imageDataUrl && !lessonText && !topic) {
+    return NextResponse.json(
+      { error: 'OpenAI API key is required to generate questions from an uploaded image.' },
+      { status: 400 }
+    );
   }
 
-  // Fallback game questions from lessonText
-  const { sentences, keyTerms } = parseLessonFacts(lessonText);
-  const count = Math.max(1, Math.min(30, Number(questionCount || 8)));
+  // Fallback game questions from lessonText or topic
+  const fallbackInput = lessonText || `Topic: ${topic}. Understanding the core concepts and key examples of ${topic}.`;
+  const { sentences, keyTerms } = parseLessonFacts(fallbackInput);
   const fallbackQuestions = Array.from({ length: count }).map((_, idx) => {
     const sent = sentences[idx % sentences.length];
     const term = keyTerms[idx % keyTerms.length] || `Concept ${idx + 1}`;
@@ -855,5 +917,5 @@ CRITICAL: Return ONLY a valid JSON object with the exact schema:
     };
   });
 
-  return NextResponse.json({ questions: fallbackQuestions });
+  return NextResponse.json({ questions: fallbackQuestions, source: 'fallback' });
 }
