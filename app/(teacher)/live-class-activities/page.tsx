@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import PaloseboRaceGame from "./PaloseboRaceGame";
 import TugOfWarGame from "./TugOfWarGame";
+import QuizRaceGame from "./QuizRaceGame";
 import { extractLessonText } from "@/lib/documentParser";
 import {
   DEFAULT_TEAM_PRESETS,
@@ -59,7 +60,7 @@ export interface QuestionSet {
   playCount: number;
   createdAt: string;
   questions: TriviaQuestion[];
-  gameMode?: "palosebo" | "tug";
+  gameMode?: "palosebo" | "tug" | "quiz-race";
   winningScore?: number;
   teamCount?: number;
   teams?: TeamChallenger[];
@@ -116,7 +117,7 @@ const TEAM_COLOR_SWATCHES = [
 ];
 
 export interface GameActivityOption {
-  id: "palosebo" | "tug";
+  id: "palosebo" | "tug" | "quiz-race";
   title: string;
   description: string;
   category: string;
@@ -140,6 +141,14 @@ const GAME_ACTIVITIES: GameActivityOption[] = [
     category: "Team Battle",
     image: "/images/tug_of_war_cover.jpg",
     teamsLabel: "2 Teams",
+  },
+  {
+    id: "quiz-race",
+    title: "Quiz Race Game",
+    description: "Individual car racing quiz where up to 12 students drive their own car to the finish line",
+    category: "Individual Race",
+    image: "/images/quiz_race_cover.jpg",
+    teamsLabel: "Up to 12 Players",
   },
 ];
 
@@ -676,16 +685,17 @@ export default function LiveClassActivitiesPage() {
 
 
   // Game Configuration Studio State
-  const [activeGameMode, setActiveGameMode] = useState<"palosebo" | "tug">("palosebo");
+  const [activeGameMode, setActiveGameMode] = useState<"palosebo" | "tug" | "quiz-race">("palosebo");
   const [activeTargetScore, setActiveTargetScore] = useState<number>(5);
   const [activeTeamCount, setActiveTeamCount] = useState<number>(3);
   const [activeTeams, setActiveTeams] = useState<TeamChallenger[]>(DEFAULT_CONFIG_TEAMS.slice(0, 3));
 
-  // Live Games hosting support (Palosebo & Tug of War)
+  // Live Games hosting support (Palosebo, Tug of War, & Quiz Race)
   const [hostingSet, setHostingSet] = useState<QuestionSet | null>(null);
   const [hostChoiceSet, setHostChoiceSet] = useState<QuestionSet | null>(null);
   const [showPalosebo, setShowPalosebo] = useState(false);
   const [showTugOfWar, setShowTugOfWar] = useState(false);
+  const [showQuizRace, setShowQuizRace] = useState(false);
 
   // Getting started tutorial modal
   const [showTutorialModal, setShowTutorialModal] = useState(false);
@@ -1661,10 +1671,10 @@ export default function LiveClassActivitiesPage() {
       setActiveSet((prev) =>
         prev
           ? {
-              ...prev,
-              creationMethod: prev.questions.length === 0 ? "ai" : prev.creationMethod,
-              questions: [...prev.questions, ...generated],
-            }
+            ...prev,
+            creationMethod: prev.questions.length === 0 ? "ai" : prev.creationMethod,
+            questions: [...prev.questions, ...generated],
+          }
           : null
       );
       triggerToast(`Generated ${generated.length} trivia ${generated.length === 1 ? "question" : "questions"}!`);
@@ -1744,9 +1754,18 @@ export default function LiveClassActivitiesPage() {
   };
 
   // Handler: Launch Chosen Live Game
-  const handleLaunchChosenGame = async (set: QuestionSet | null, gameType: "palosebo" | "tug") => {
+  const handleLaunchChosenGame = async (
+    set: QuestionSet | null,
+    gameType: "palosebo" | "tug" | "quiz-race"
+  ) => {
     const targetSet = set || activeSet || questionSets[0];
-    if (!targetSet) return;
+    if (!targetSet) {
+      if (gameType === "quiz-race") {
+        setHostingSet(null);
+        setShowQuizRace(true);
+      }
+      return;
+    }
 
     let hydratedParticipants = targetSet.participants ?? [];
     let hydratedGameId = targetSet.pendingGameId;
@@ -1792,26 +1811,28 @@ export default function LiveClassActivitiesPage() {
       // ignore fallback
     }
 
-    const launchValidation = validateTeamSetup(
-      hydratedMode,
-      hydratedTeamAssignments,
-      hydratedParticipants.map((p) => p.id)
-    );
-    if (!launchValidation.canStartGame) {
-      const msg = `Cannot start game: ${launchValidation.unassignedIds.length} ${launchValidation.unassignedIds.length === 1 ? "student is" : "students are"
-        } unassigned in Teams mode. Assign all students first.`;
-      triggerToast(msg);
-      handleEditSet({
-        ...targetSet,
-        pendingGameId: hydratedGameId,
-        classId: hydratedClassId,
-        sectionLabel: hydratedSectionLabel,
-        participants: hydratedParticipants,
-        participationMode: hydratedMode,
-        teamAssignments: hydratedTeamAssignments,
-      });
-      setTeamSetupError(msg);
-      return;
+    if (gameType !== "quiz-race") {
+      const launchValidation = validateTeamSetup(
+        hydratedMode,
+        hydratedTeamAssignments,
+        hydratedParticipants.map((p) => p.id)
+      );
+      if (!launchValidation.canStartGame) {
+        const msg = `Cannot start game: ${launchValidation.unassignedIds.length} ${launchValidation.unassignedIds.length === 1 ? "student is" : "students are"
+          } unassigned in Teams mode. Assign all students first.`;
+        triggerToast(msg);
+        handleEditSet({
+          ...targetSet,
+          pendingGameId: hydratedGameId,
+          classId: hydratedClassId,
+          sectionLabel: hydratedSectionLabel,
+          participants: hydratedParticipants,
+          participationMode: hydratedMode,
+          teamAssignments: hydratedTeamAssignments,
+        });
+        setTeamSetupError(msg);
+        return;
+      }
     }
 
     setHostingSet({
@@ -1824,11 +1845,12 @@ export default function LiveClassActivitiesPage() {
       classId: hydratedClassId,
       sectionLabel: hydratedSectionLabel,
       participants: hydratedParticipants,
-      participationMode: hydratedMode,
+      participationMode: gameType === "quiz-race" ? "individual" : hydratedMode,
       teamAssignments: hydratedTeamAssignments,
     });
     if (gameType === "palosebo") setShowPalosebo(true);
     else if (gameType === "tug") setShowTugOfWar(true);
+    else if (gameType === "quiz-race") setShowQuizRace(true);
   };
 
   // Clear pending draft gameId once a hosted game finishes so subsequent runs create a new session
@@ -1851,6 +1873,7 @@ export default function LiveClassActivitiesPage() {
   const handleCloseLiveGame = () => {
     setShowPalosebo(false);
     setShowTugOfWar(false);
+    setShowQuizRace(false);
     setHostingSet(null);
     setHostChoiceSet(null);
     setCurrentView("my-sets");
@@ -3900,6 +3923,34 @@ export default function LiveClassActivitiesPage() {
             participationMode: hostingSet?.participationMode ?? participationMode,
             teamAssignments: hostingSet?.teamAssignments ?? teamAssignments,
           }}
+          onGameFinished={handleHostedGameFinished}
+        />
+      )}
+      {showQuizRace && (
+        <QuizRaceGame
+          onClose={handleCloseLiveGame}
+          initialGoal={hostingSet?.winningScore || activeTargetScore}
+          initialQuestions={
+            (hostingSet?.questions && hostingSet.questions.length > 0)
+              ? hostingSet.questions
+              : activeSet?.questions && activeSet.questions.length > 0
+                ? activeSet.questions
+                : undefined
+          }
+          gameSessionConfig={
+            hostingSet
+              ? {
+                  gameId: hostingSet.pendingGameId,
+                  classId: hostingSet.classId,
+                  setId: hostingSet.id,
+                  setTitle: hostingSet.title || "Quiz Race Game",
+                  sectionLabel: hostingSet.sectionLabel,
+                  participants: hostingSet.participants ?? [],
+                  participationMode: "individual",
+                  teamAssignments: hostingSet.teamAssignments ?? teamAssignments,
+                }
+              : undefined
+          }
           onGameFinished={handleHostedGameFinished}
         />
       )}

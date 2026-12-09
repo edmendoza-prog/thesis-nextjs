@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import Link from "next/link";
-import { extractLessonText } from "@/lib/documentParser";
 import {
   DEFAULT_TEAM_PRESETS,
   MIN_TEAMS,
@@ -507,17 +506,9 @@ export default function TugOfWarGame({
   const [activeTurn, setActiveTurn] = useState<"red" | "blue">("red");
   const [winnerTeam, setWinnerTeam] = useState<TugTeam | null>(null);
 
-  // AI & Question Bank State
-  const [isGeneratingAI, setIsGeneratingAI] = useState<boolean>(false);
-  const [aiQuestionCount, setAiQuestionCount] = useState<number>(10);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
+  // Question List State
   const [openQuestionIds, setOpenQuestionIds] = useState<Record<string, boolean>>({});
   const [hideQuestionsList, setHideQuestionsList] = useState<boolean>(false);
-
-  // Custom question add form
-  const [newQuestionText, setNewQuestionText] = useState("");
-  const [newAnswerText, setNewAnswerText] = useState("");
-  const newCategoryText = "General";
 
   const toggleSound = () => {
     const next = !soundEnabled;
@@ -540,144 +531,6 @@ export default function TugOfWarGame({
       ...prev,
       [id]: prev[id] === false ? true : false,
     }));
-  };
-
-  // AI-Powered File Upload Parser (.pdf, .txt, .md, .csv, .json, .docx)
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    e.target.value = "";
-
-    const fileName = file.name;
-    const extension = fileName.toLowerCase().slice(fileName.lastIndexOf("."));
-
-    // Direct JSON parsing
-    if (extension === ".json") {
-      try {
-        const content = await file.text();
-        const jsonData = JSON.parse(content);
-        if (Array.isArray(jsonData)) {
-          const directQuestions = jsonData
-            .filter((item: unknown): item is { question: unknown; answer: unknown; category?: unknown } => Boolean(item && typeof item === "object" && "question" in item && "answer" in item))
-            .map((item, idx: number) => ({
-              id: `tq-file-${Date.now()}-${idx}`,
-              question: String(item.question).trim(),
-              answer: String(item.answer).trim(),
-              category: String(item.category || "Uploaded").trim(),
-            }));
-          if (directQuestions.length > 0) {
-            setQuestions(directQuestions);
-            setImportStatus(`Successfully loaded ${directQuestions.length} questions from ${fileName}!`);
-            sfx.playCorrect();
-            return;
-          }
-        }
-      } catch { }
-    }
-
-    // Direct CSV parsing
-    if (extension === ".csv") {
-      try {
-        const content = await file.text();
-        const lines = content.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        const directQuestions: TugQuestion[] = [];
-        for (let idx = 0; idx < lines.length; idx++) {
-          const line = lines[idx];
-          let parts = line.split(",");
-          if (parts.length < 2) parts = line.split("\t");
-          if (parts.length < 2) parts = line.split("|");
-          if (parts.length < 2) parts = line.split(";");
-          if (parts.length >= 2) {
-            const q = parts[0].trim();
-            const a = parts.slice(1).join(",").trim();
-            if (q && a) {
-              directQuestions.push({
-                id: `tq-file-${Date.now()}-${idx}`,
-                question: q,
-                answer: a,
-                category: "Uploaded",
-              });
-            }
-          }
-        }
-
-        if (directQuestions.length >= 3) {
-          setQuestions(directQuestions);
-          setImportStatus(`Successfully loaded ${directQuestions.length} questions from ${fileName}!`);
-          sfx.playCorrect();
-          return;
-        }
-      } catch { }
-    }
-
-    // AI Document analysis (PDF, TXT, MD, DOC, etc.)
-    // AI Document analysis (PPTX, PDF, Word, Excel, TXT, MD, etc.)
-    setIsGeneratingAI(true);
-    setImportStatus(`✨ AI is reading "${fileName}" and generating ${aiQuestionCount} quiz questions...`);
-    sfx.playClick();
-
-    try {
-      const extractedText = await extractLessonText(file);
-
-      if (!extractedText || extractedText.trim().length < 15) {
-        throw new Error("The file did not contain readable lesson text.");
-      }
-
-      // Call AI Generation API
-      const res = await fetch("/api/ai/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "generate-game-questions",
-          lessonText: extractedText,
-          questionCount: aiQuestionCount,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "AI failed to process the document.");
-      }
-
-      if (Array.isArray(data.questions) && data.questions.length > 0) {
-        const generated: TugQuestion[] = data.questions.map((item: { question?: unknown; answer?: unknown }, idx: number) => ({
-          id: `tq-ai-${Date.now()}-${idx}`,
-          question: String(item.question || "").trim(),
-          answer: String(item.answer || "").trim(),
-          category: "AI Generated",
-        }));
-        setQuestions(generated);
-        setImportStatus(`✨ AI generated ${generated.length} quiz questions from ${fileName}!`);
-        sfx.playCorrect();
-      } else {
-        throw new Error("AI returned no questions. Please try a different lesson document.");
-      }
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Failed to process file.";
-      setImportStatus(`⚠️ Error: ${errMsg}`);
-      sfx.playSlip();
-    } finally {
-      setIsGeneratingAI(false);
-    }
-  };
-
-
-  // Add Question
-  const handleAddQuestion = () => {
-    if (!newQuestionText.trim() || !newAnswerText.trim()) return;
-    sfx.playClick();
-    setQuestions((prev) => [
-      ...prev,
-      {
-        id: `tq-${Date.now()}`,
-        question: newQuestionText.trim(),
-        answer: newAnswerText.trim(),
-        category: newCategoryText.trim() || "General",
-      },
-    ]);
-    setNewQuestionText("");
-    setNewAnswerText("");
   };
 
   // Next Question
@@ -1795,142 +1648,18 @@ export default function TugOfWarGame({
               )}
             </div>
 
-            {/* Row 3: Question Bank Card */}
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            {/* Row 3: Question List Card */}
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+              {/* Questions List Header */}
+              <div className="flex items-center justify-between">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-wider text-[#0f766e]">
-                    QUESTION BANK
+                    QUESTION LIST
                   </p>
-                  <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5 flex items-center gap-2">
-                    <span>Build your trivia deck</span>
-                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-                      ✨ AI Powered
-                    </span>
+                  <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
+                    Questions ({questions.length})
                   </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Upload lesson files (.pdf, .docx, .txt, .csv, .json) to auto-generate questions with AI.
-                  </p>
                 </div>
-
-                {/* Neatly Aligned Controls */}
-                <div className="flex items-center gap-3 shrink-0">
-                  <span className="rounded-xl bg-[#e6f4ed] px-3.5 py-2 text-xs font-bold text-[#136445] whitespace-nowrap">
-                    {questions.length} questions
-                  </span>
-
-                  {/* Typeable AI Question Count Input */}
-                  <div className="flex items-center rounded-xl border border-slate-200 bg-white px-3 py-1.5 gap-1.5 shadow-xs hover:border-[#0f766e] transition">
-                    <span className="text-[11px] font-extrabold uppercase text-slate-400">
-                      Qty:
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={50}
-                      value={aiQuestionCount}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10);
-                        if (isNaN(val)) {
-                          setAiQuestionCount(1);
-                        } else {
-                          setAiQuestionCount(Math.min(50, Math.max(1, val)));
-                        }
-                      }}
-                      className="w-11 bg-slate-50 rounded-lg py-0.5 text-xs font-black text-[#0f766e] text-center outline-none border border-slate-200 focus:border-[#0f766e] focus:bg-white"
-                      title="Type how many questions to generate (1 to 50)"
-                    />
-                    <span className="text-xs text-slate-400 font-semibold">Qs</span>
-                  </div>
-
-                  {/* Larger AI File Import Button */}
-                  <label
-                    className={`cursor-pointer flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:border-[#0f766e] hover:text-[#0f766e] transition shadow-xs whitespace-nowrap ${isGeneratingAI ? "opacity-50 cursor-not-allowed" : ""
-                      }`}
-                    title={`Import PPTX, PDF, Word, Excel, TXT, CSV, or JSON file to auto-generate ${aiQuestionCount} questions`}
-                  >
-                    <span className="text-sm">{isGeneratingAI ? "⏳" : "⬆"}</span>
-                    <span>{isGeneratingAI ? "Reading file..." : "Import file"}</span>
-                    <input
-                      type="file"
-                      disabled={isGeneratingAI}
-                      accept=".pptx,.ppt,.ppsx,.pptm,.pdf,.docx,.doc,.xlsx,.xls,.txt,.md,.csv,.json,.rtf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,text/*,*"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              {/* Import / AI Status Banner */}
-              {importStatus && (
-                <div
-                  className={`rounded-xl border p-3 text-xs font-medium flex items-center justify-between ${isGeneratingAI
-                      ? "border-emerald-500/40 bg-emerald-50 text-emerald-900 animate-pulse"
-                      : "border-emerald-500/30 bg-emerald-50 text-emerald-800"
-                    }`}
-                >
-                  <div className="flex items-center gap-2">
-                    {isGeneratingAI && <span className="animate-spin">✨</span>}
-                    <span>{importStatus}</span>
-                  </div>
-                  {!isGeneratingAI && (
-                    <button
-                      onClick={() => setImportStatus(null)}
-                      className="text-emerald-700 font-bold px-1 hover:text-emerald-900 cursor-pointer"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Add Question Input Box */}
-              <div className="rounded-xl border border-slate-200 bg-[#f8faf9] p-4">
-                <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
-                  <div>
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1 block">
-                      QUESTION
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Type your question here..."
-                      value={newQuestionText}
-                      onChange={(e) => setNewQuestionText(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 outline-none focus:border-[#136445] focus:ring-1 focus:ring-[#136445]/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1 block">
-                      CORRECT ANSWER
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Enter the answer..."
-                      value={newAnswerText}
-                      onChange={(e) => setNewAnswerText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleAddQuestion();
-                      }}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 outline-none focus:border-[#136445] focus:ring-1 focus:ring-[#136445]/20"
-                    />
-                  </div>
-
-                  <button
-                    onClick={handleAddQuestion}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white font-bold text-xs px-5 py-2.5 transition shadow-sm active:scale-95 cursor-pointer h-[38px]"
-                  >
-                    <span>+ Add</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Questions List Header */}
-              <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Questions ({questions.length})
-                </span>
 
                 <button
                   type="button"

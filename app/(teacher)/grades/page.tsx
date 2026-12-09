@@ -1512,6 +1512,7 @@ function ClassRecordContent() {
           <Icon type="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
+            suppressHydrationWarning
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
             placeholder="Search learners by name or student ID..."
@@ -1523,6 +1524,7 @@ function ClassRecordContent() {
           {/* Quick Shift Previous 7 days */}
           <button
             type="button"
+            suppressHydrationWarning
             onClick={() => shiftDateRange(-7)}
             aria-label="Previous 7 days"
             title="Previous 7 days"
@@ -1535,6 +1537,7 @@ function ClassRecordContent() {
           <div className="relative" ref={calendarRef}>
             <button
               type="button"
+              suppressHydrationWarning
               onClick={() => setShowCalendar(!showCalendar)}
               className={`flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs sm:text-sm font-bold shadow-2xs transition cursor-pointer ${showCalendar
                 ? 'border-indigo-600 bg-indigo-50/70 text-indigo-700 ring-2 ring-indigo-100'
@@ -1552,6 +1555,7 @@ function ClassRecordContent() {
           {/* Quick Shift Next 7 days */}
           <button
             type="button"
+            suppressHydrationWarning
             onClick={() => shiftDateRange(7)}
             aria-label="Next 7 days"
             title="Next 7 days"
@@ -1562,6 +1566,7 @@ function ClassRecordContent() {
 
           {/* Status Filter */}
           <select
+            suppressHydrationWarning
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value)}
             className="rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 outline-none focus:border-indigo-600 shadow-2xs cursor-pointer"
@@ -1576,6 +1581,7 @@ function ClassRecordContent() {
           {/* Mark All Present Fast Button */}
           <button
             type="button"
+            suppressHydrationWarning
             disabled={isMarkingAll || filteredStudents.length === 0}
             onClick={handleMarkAllPresent}
             title="Fast 1-click attendance: Mark all students present for the visible date range"
@@ -2209,6 +2215,7 @@ function ClassRecordContent() {
           <Icon type="search" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
+            suppressHydrationWarning
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
             placeholder="Search learners by name or student ID..."
@@ -2223,6 +2230,7 @@ function ClassRecordContent() {
           </div>
 
           <select
+            suppressHydrationWarning
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value)}
             className="rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 outline-none focus:border-indigo-600 shadow-2xs cursor-pointer"
@@ -2236,6 +2244,7 @@ function ClassRecordContent() {
 
           <button
             type="button"
+            suppressHydrationWarning
             disabled={!selectedSection || assessmentColumns.length === 0}
             onClick={() => setIsEditingColumns((prev) => !prev)}
             title={
@@ -2257,6 +2266,7 @@ function ClassRecordContent() {
 
           <button
             type="button"
+            suppressHydrationWarning
             disabled={!selectedSection}
             onClick={handleOpenAddActivityModal}
             className="inline-flex items-center gap-1.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
@@ -2628,6 +2638,7 @@ function ClassRecordContent() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
+                suppressHydrationWarning
                 onClick={() => openModal({ kind: 'student', action: 'add' })}
                 disabled={!selectedSection}
                 className="inline-flex items-center gap-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm shadow-indigo-600/20 transition cursor-pointer disabled:opacity-50"
@@ -2638,6 +2649,7 @@ function ClassRecordContent() {
 
               <button
                 type="button"
+                suppressHydrationWarning
                 onClick={() => setShowExportModal(true)}
                 disabled={!selectedClass || !selectedSection}
                 className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-700 shadow-2xs hover:bg-slate-50 hover:border-indigo-300 hover:text-indigo-600 transition cursor-pointer disabled:opacity-50"
@@ -2687,6 +2699,7 @@ function ClassRecordContent() {
             <div className="flex items-center gap-2">
               <span className="text-xs font-black uppercase tracking-wider text-slate-400">Class:</span>
               <select
+                suppressHydrationWarning
                 value={selectedClassName}
                 onChange={(e) => {
                   const nextClassName = e.target.value;
@@ -2711,6 +2724,7 @@ function ClassRecordContent() {
               <div className="flex items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-400">Section:</span>
                 <select
+                  suppressHydrationWarning
                   value={selectedSectionId}
                   onChange={(e) => setSelectedSectionId(e.target.value)}
                   className="rounded-2xl border border-slate-200 bg-slate-50/80 px-3.5 py-2 text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-indigo-600 shadow-2xs cursor-pointer"
@@ -2731,6 +2745,7 @@ function ClassRecordContent() {
               <button
                 key={mode}
                 type="button"
+                suppressHydrationWarning
                 onClick={() => setActiveView(mode)}
                 className={`rounded-xl px-4 py-1.5 text-xs sm:text-sm font-bold transition cursor-pointer ${activeView === mode
                   ? 'bg-white text-indigo-600 shadow-xs'
